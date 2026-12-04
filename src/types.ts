@@ -1,31 +1,77 @@
-import { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+
+export type DrawerPosition = 'bottom' | 'top' | 'left' | 'right';
+export type SnapPoint = number;
 
 export interface DrawerProps {
+  /** Content rendered inside the drawer */
   children: ReactNode;
+  /** Controls whether the drawer is open */
   open: boolean;
+  /** Callback to update the open state */
   setOpen: (open: boolean) => void;
+  /** Initial size percentage (1-100) when opened (default: 100) */
   verticalRatio?: number;
+  /** Snap points as fractions of viewport size (0 to 1) */
   snapPoints?: number[];
+  /** Open/close animation duration in milliseconds (default: 300) */
   animationDuration?: number;
+  /** Show backdrop overlay (default: true) */
   backdrop?: boolean;
+  /** Custom backdrop click handler */
   onBackdropClick?: () => void;
+  /** Close drawer on backdrop click when onBackdropClick is omitted (default: true) */
+  closeOnBackdropClick?: boolean;
+  /** Close drawer when pressing Escape (default: true) */
+  closeOnEscape?: boolean;
+  /** Adjust drawer size when virtual keyboard / viewport resizes (default: true) */
   keyboardAware?: boolean;
+  /** Edge from which the drawer slides in (default: 'bottom') */
+  position?: DrawerPosition;
+  /** Enable pointer/touch drag resizing and swipe-to-dismiss (default: true) */
+  draggable?: boolean;
+  /** Render a drag handle indicator (default: true) */
+  showHandle?: boolean;
+  /** Lock document.body scroll while drawer is open (default: true) */
+  lockScroll?: boolean;
+  /** Fraction of viewport size below which dragging dismisses the drawer (default: 0.25) */
+  dismissThreshold?: number;
+  /** Base z-index for backdrop and drawer panel (default: 1000) */
+  zIndex?: number;
+  /** Optional portal container element (renders inline when omitted) */
+  container?: Element | null;
+  /** Additional CSS class for the drawer panel */
   className?: string;
-  style?: React.CSSProperties;
+  /** Inline styles for the drawer panel */
+  style?: CSSProperties;
+  /** Additional CSS class for the drag handle */
+  handleClassName?: string;
+  /** Additional CSS class for the backdrop */
+  backdropClassName?: string;
+  /** Inline styles for the backdrop */
+  backdropStyle?: CSSProperties;
+  /** Called whenever drawer size (height or width in px) changes */
+  onHeightChange?: (size: number) => void;
+  /** Called when dragging snaps to a snap point */
+  onSnapPointChange?: (snapPoint: number, index: number) => void;
+  /** Called after the closing transition completes */
+  onCloseComplete?: () => void;
   'aria-label'?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
-  // React 19 specific props
+  /** @deprecated No longer needed; retained for backward compatibility */
   unstable_useFormStatus?: boolean;
+  /** @deprecated No longer needed; retained for backward compatibility */
   unstable_useFormState?: boolean;
 }
 
 export interface DrawerRef {
   open: boolean;
-  setHeight: (height: number) => void;
+  setHeight: (size: number) => void;
+  snapTo: (index: number) => void;
+  close: () => void;
+  element: HTMLDivElement | null;
 }
-
-export type SnapPoint = number | 'auto';
 
 export interface DrawerState {
   isOpen: boolean;

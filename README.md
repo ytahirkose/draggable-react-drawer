@@ -74,19 +74,32 @@ function App() {
 | `open` | `boolean` | - | **Required.** Controls drawer visibility |
 | `setOpen` | `(open: boolean) => void` | - | **Required.** Function to control drawer state |
 | `children` | `ReactNode` | - | **Required.** Content to render inside drawer |
-| `verticalRatio` | `number` | `100` | Height ratio (1-100) of the drawer |
-| `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Snap points for drawer positioning |
+| `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
+| `verticalRatio` | `number` | `100` | Initial size ratio (`1`-`100`) when opened |
+| `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Snap points (`0`-`1`) for drag positioning |
 | `animationDuration` | `number` | `300` | Animation duration in milliseconds |
+| `draggable` | `boolean` | `true` | Enable drag-to-resize and swipe-to-dismiss |
+| `showHandle` | `boolean` | `true` | Show drag handle indicator |
+| `dismissThreshold` | `number` | `0.25` | Fraction below which dragging dismisses the drawer |
 | `backdrop` | `boolean` | `true` | Show backdrop overlay |
-| `onBackdropClick` | `() => void` | - | Callback when backdrop is clicked |
-| `keyboardAware` | `boolean` | `true` | Adjust position when keyboard appears |
-| `className` | `string` | `''` | Additional CSS class name |
-| `style` | `CSSProperties` | `{}` | Inline styles |
+| `onBackdropClick` | `() => void` | - | Custom callback when backdrop is clicked |
+| `closeOnBackdropClick` | `boolean` | `true` | Close drawer when backdrop is clicked |
+| `closeOnEscape` | `boolean` | `true` | Close drawer when `Escape` is pressed |
+| `keyboardAware` | `boolean` | `true` | Resize with viewport / virtual keyboard |
+| `lockScroll` | `boolean` | `true` | Lock `document.body` scroll while open |
+| `zIndex` | `number` | `1000` | Base z-index for backdrop and drawer |
+| `container` | `Element \| null` | - | Optional portal target element |
+| `className` | `string` | `''` | Additional CSS class name for drawer |
+| `style` | `CSSProperties` | `{}` | Inline styles for drawer |
+| `handleClassName` | `string` | `''` | CSS class for drag handle |
+| `backdropClassName` | `string` | `''` | CSS class for backdrop |
+| `backdropStyle` | `CSSProperties` | `{}` | Inline styles for backdrop |
+| `onHeightChange` | `(size: number) => void` | - | Fired when drawer size changes |
+| `onSnapPointChange` | `(snapPoint: number, index: number) => void` | - | Fired when drawer settles at a snap point |
+| `onCloseComplete` | `() => void` | - | Fired after closing animation finishes |
 | `aria-label` | `string` | - | Accessibility label |
 | `aria-labelledby` | `string` | - | ID of element that labels the drawer |
 | `aria-describedby` | `string` | - | ID of element that describes the drawer |
-| `unstable_useFormStatus` | `boolean` | - | React 19: Enable form status integration |
-| `unstable_useFormState` | `boolean` | - | React 19: Enable form state integration |
 
 ## 🎨 Examples
 
