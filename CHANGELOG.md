@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-05
+
+### Added
+- **Ergonomic Handle Options:** Added `dragHandle?: boolean` (optional alias/override for `showHandle`) and `handleStyle?: CSSProperties`.
+- **Panel Drag Fallback:** When `dragHandle={false}` / `showHandle={false}` with `draggable={true}`, non-interactive panel areas remain draggable while interactive controls (`button`, `a`, `input`, `textarea`, `select`, `[data-no-drag]`) stay clickable.
+- **GitHub Pages Live Demo & CI:** Replaced legacy Vite stub in `demo/index.html` with a zero-build React 19 + `./dist/index.js` interactive demo and added GitHub Actions CI & Pages workflows.
+- **Documentation:** Slimmed `README.md` for npm clarity and added comprehensive `docs/GUIDE.md`.
+
+### Fixed
+- **Inline Callback Stability:** Stabilized `onHeightChange`, `onSnapPointChange`, `onCloseComplete`, and `setOpen` refs so inline callbacks never reset `snapTo()` targets, interrupt live drags, or restart closing timers.
+- **Dynamic Focus & Restoration:** Fixed focus capture when `open` transitions from `false` to `true` (waiting until panel mounts) and reliable focus restoration on close.
+- **Zero-Churn Drag Listeners:** Removed `currentSize` from the window drag listener effect dependencies, avoiding listener re-attachment on every frame.
+- **Multi-Position Handle Alignment:** Positioned the drag handle on the exposed inner edge with row/column flex orientation for `bottom`, `top`, `left`, and `right` drawers.
+
 ## [2.0.0] - 2026-12-05
 
 ### Breaking / Major Changes

@@ -1,6 +1,6 @@
 {
   "name": "draggable-react-drawer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "A standalone, zero-dependency, accessible, and customizable draggable drawer component for React 18 and React 19",
   "main": "./dist/index.cjs",
@@ -22,8 +22,6 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "clean": "rm -rf dist",
-    "demo": "cd demo && npm install && npm run dev",
-    "demo:build": "cd demo && npm install && npm run build",
     "prepublishOnly": "npm run type-check && npm run lint && npm test && npm run build"
   },
   "keywords": [
@@ -45,7 +43,7 @@
     "type": "git",
     "url": "git+https://github.com/ytahirkose/draggable-react-drawer.git"
   },
-  "homepage": "https://github.com/ytahirkose/draggable-react-drawer#readme",
+  "homepage": "https://ytahirkose.github.io/draggable-react-drawer/",
   "bugs": {
     "url": "https://github.com/ytahirkose/draggable-react-drawer/issues"
   },

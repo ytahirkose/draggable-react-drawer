@@ -46,6 +46,13 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) {
+    return false;
+  }
+  return Boolean(target.closest('button, a, input, textarea, select, [data-no-drag]'));
+}
+
 const Drawer = forwardRef<DrawerRef, DrawerProps>(
   (
     {
@@ -63,6 +70,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       position = 'bottom',
       draggable = true,
       showHandle = true,
+      dragHandle,
       lockScroll = true,
       dismissThreshold = 0.25,
       zIndex = 1000,
@@ -70,6 +78,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       className = '',
       style = {},
       handleClassName = '',
+      handleStyle = {},
       backdropClassName = '',
       backdropStyle = {},
       onHeightChange,
@@ -83,28 +92,45 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
   ) => {
     const panelRef = useRef<HTMLDivElement | null>(null);
     const previousActiveElementRef = useRef<HTMLElement | null>(null);
-    const dragStateRef = useRef<{
-      active: boolean;
-      startCoord: number;
-      startSize: number;
-      startTime: number;
-    }>({
-      active: false,
-      startCoord: 0,
-      startSize: 0,
-      startTime: 0
-    });
+    const wasFocusedOnOpenRef = useRef(false);
+
+    const setOpenRef = useRef(setOpen);
+    const onHeightChangeRef = useRef(onHeightChange);
+    const onSnapPointChangeRef = useRef(onSnapPointChange);
+    const onCloseCompleteRef = useRef(onCloseComplete);
+    setOpenRef.current = setOpen;
+    onHeightChangeRef.current = onHeightChange;
+    onSnapPointChangeRef.current = onSnapPointChange;
+    onCloseCompleteRef.current = onCloseComplete;
 
     const [, startTransition] = useTransition();
     const [shouldRender, setShouldRender] = useState(open);
+    const shouldRenderRef = useRef(open);
     const [isDragging, setIsDragging] = useState(false);
     const [currentSize, setCurrentSize] = useState<number>(() =>
       open && typeof window !== 'undefined'
         ? Math.round(getViewportSize(position) * clampRatio(verticalRatio))
         : 0
     );
+    const currentSizeRef = useRef(currentSize);
+    currentSizeRef.current = currentSize;
+
+    const dragStateRef = useRef<{
+      active: boolean;
+      startCoord: number;
+      startSize: number;
+      latestSize: number;
+      startTime: number;
+    }>({
+      active: false,
+      startCoord: 0,
+      startSize: 0,
+      latestSize: 0,
+      startTime: 0
+    });
 
     const isHorizontal = position === 'left' || position === 'right';
+    const shouldShowHandle = dragHandle ?? showHandle;
     const effectiveDuration = prefersReducedMotion() ? 0 : Math.max(0, animationDuration);
 
     const normalizedSnaps = useMemo(() => {
@@ -114,14 +140,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       return (valid.length > 0 ? valid : DEFAULT_SNAP_POINTS).slice().sort((a, b) => a - b);
     }, [snapPoints]);
 
-    const updateSize = useCallback(
-      (nextSize: number) => {
-        const clamped = Math.max(0, Math.round(nextSize));
-        setCurrentSize(clamped);
-        onHeightChange?.(clamped);
-      },
-      [onHeightChange]
-    );
+    const updateSize = useCallback((nextSize: number) => {
+      const clamped = Math.max(0, Math.round(nextSize));
+      currentSizeRef.current = clamped;
+      setCurrentSize(clamped);
+      onHeightChangeRef.current?.(clamped);
+    }, []);
 
     const snapTo = useCallback(
       (index: number) => {
@@ -132,12 +156,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
         updateSize(target);
-        onSnapPointChange?.(snap, index);
+        onSnapPointChangeRef.current?.(snap, index);
         if (snap === 0) {
-          setOpen(false);
+          setOpenRef.current(false);
         }
       },
-      [normalizedSnaps, position, updateSize, onSnapPointChange, setOpen]
+      [normalizedSnaps, position, updateSize]
     );
 
     useImperativeHandle(
@@ -148,12 +172,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         },
         setHeight: updateSize,
         snapTo,
-        close: () => setOpen(false),
+        close: () => setOpenRef.current(false),
         get element() {
           return panelRef.current;
         }
       }),
-      [open, updateSize, snapTo, setOpen]
+      [open, updateSize, snapTo]
     );
 
     // Handle open/close lifecycle & exit animation
@@ -162,6 +186,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
       if (open) {
+        shouldRenderRef.current = true;
         setShouldRender(true);
         const target = Math.round(getViewportSize(position) * clampRatio(verticalRatio));
         rafId = requestAnimationFrame(() => {
@@ -169,11 +194,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             updateSize(target);
           });
         });
-      } else if (shouldRender) {
+      } else if (shouldRenderRef.current) {
         updateSize(0);
         closeTimer = setTimeout(() => {
+          shouldRenderRef.current = false;
           setShouldRender(false);
-          onCloseComplete?.();
+          onCloseCompleteRef.current?.();
         }, effectiveDuration);
       }
 
@@ -181,7 +207,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (rafId !== undefined) cancelAnimationFrame(rafId);
         if (closeTimer !== undefined) clearTimeout(closeTimer);
       };
-    }, [open, verticalRatio, position, effectiveDuration, shouldRender, updateSize, onCloseComplete]);
+    }, [open, verticalRatio, position, effectiveDuration, updateSize]);
 
     // Body scroll lock
     useEffect(() => {
@@ -195,20 +221,24 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       };
     }, [lockScroll, shouldRender]);
 
-    // Focus management & restoration
+    // Focus management & restoration once panel is mounted
     useEffect(() => {
       if (typeof document === 'undefined') {
         return;
       }
-      if (open) {
-        previousActiveElementRef.current = document.activeElement as HTMLElement | null;
-        panelRef.current?.focus();
-      } else if (previousActiveElementRef.current) {
+      if (open && shouldRender) {
+        if (!wasFocusedOnOpenRef.current) {
+          wasFocusedOnOpenRef.current = true;
+          previousActiveElementRef.current = document.activeElement as HTMLElement | null;
+          panelRef.current?.focus();
+        }
+      } else if (!open && wasFocusedOnOpenRef.current) {
+        wasFocusedOnOpenRef.current = false;
         const toRestore = previousActiveElementRef.current;
         previousActiveElementRef.current = null;
-        toRestore.focus?.();
+        toRestore?.focus?.();
       }
-    }, [open]);
+    }, [open, shouldRender]);
 
     // Keyboard navigation (Escape + focus trap)
     useEffect(() => {
@@ -218,7 +248,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape' && closeOnEscape) {
-          setOpen(false);
+          setOpenRef.current(false);
           return;
         }
 
@@ -243,7 +273,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [open, closeOnEscape, setOpen]);
+    }, [open, closeOnEscape]);
 
     // Viewport / virtual keyboard awareness
     useEffect(() => {
@@ -265,57 +295,57 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       };
     }, [keyboardAware, open, position, verticalRatio, updateSize]);
 
-    const finishDrag = useCallback(
-      (finalSize: number) => {
-        if (!dragStateRef.current.active) return;
-        dragStateRef.current.active = false;
-        setIsDragging(false);
+    const finishDrag = useCallback(() => {
+      if (!dragStateRef.current.active) return;
+      const finalSize = dragStateRef.current.latestSize;
+      dragStateRef.current.active = false;
+      setIsDragging(false);
 
-        const viewport = getViewportSize(position);
-        const elapsed = Math.max(1, Date.now() - dragStateRef.current.startTime);
-        const velocity = (finalSize - dragStateRef.current.startSize) / elapsed; // px/ms
-        const ratio = viewport > 0 ? finalSize / viewport : 0;
+      const viewport = getViewportSize(position);
+      const elapsed = Math.max(1, Date.now() - dragStateRef.current.startTime);
+      const velocity = (finalSize - dragStateRef.current.startSize) / elapsed; // px/ms
+      const ratio = viewport > 0 ? finalSize / viewport : 0;
 
-        const hasZeroSnap = normalizedSnaps[0] === 0;
-        if (hasZeroSnap && (ratio <= dismissThreshold || velocity < -0.5)) {
-          updateSize(0);
-          onSnapPointChange?.(0, 0);
-          setOpen(false);
-          return;
+      const hasZeroSnap = normalizedSnaps[0] === 0;
+      if (hasZeroSnap && (ratio <= dismissThreshold || velocity < -0.5)) {
+        updateSize(0);
+        onSnapPointChangeRef.current?.(0, 0);
+        setOpenRef.current(false);
+        return;
+      }
+
+      const nonZeroSnaps = normalizedSnaps.filter((s) => s > 0);
+      const candidates = nonZeroSnaps.length > 0 ? nonZeroSnaps : normalizedSnaps;
+      let closest = candidates[0];
+      let minDiff = Math.abs(ratio - closest);
+      for (const candidate of candidates) {
+        const diff = Math.abs(ratio - candidate);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = candidate;
         }
+      }
 
-        const nonZeroSnaps = normalizedSnaps.filter((s) => s > 0);
-        const candidates = nonZeroSnaps.length > 0 ? nonZeroSnaps : normalizedSnaps;
-        let closest = candidates[0];
-        let minDiff = Math.abs(ratio - closest);
-        for (const candidate of candidates) {
-          const diff = Math.abs(ratio - candidate);
-          if (diff < minDiff) {
-            minDiff = diff;
-            closest = candidate;
-          }
-        }
-
-        const idx = normalizedSnaps.indexOf(closest);
-        updateSize(Math.round(viewport * closest));
-        onSnapPointChange?.(closest, idx);
-      },
-      [position, normalizedSnaps, dismissThreshold, updateSize, onSnapPointChange, setOpen]
-    );
+      const idx = normalizedSnaps.indexOf(closest);
+      updateSize(Math.round(viewport * closest));
+      onSnapPointChangeRef.current?.(closest, idx);
+    }, [position, normalizedSnaps, dismissThreshold, updateSize]);
 
     const startDrag = useCallback(
       (clientX: number, clientY: number) => {
         if (!draggable) return;
         const coord = isHorizontal ? clientX : clientY;
+        const initialSize = currentSizeRef.current;
         dragStateRef.current = {
           active: true,
           startCoord: coord,
-          startSize: currentSize,
+          startSize: initialSize,
+          latestSize: initialSize,
           startTime: Date.now()
         };
         setIsDragging(true);
       },
-      [draggable, isHorizontal, currentSize]
+      [draggable, isHorizontal]
     );
 
     const moveDrag = useCallback(
@@ -330,67 +360,54 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         // bottom/right grow toward negative delta; top/left grow toward positive delta
         const signedDelta = position === 'bottom' || position === 'right' ? -rawDelta : rawDelta;
         const nextSize = Math.min(maxSize, Math.max(0, dragStateRef.current.startSize + signedDelta));
+        dragStateRef.current.latestSize = nextSize;
         updateSize(nextSize);
-        return nextSize;
       },
       [position, isHorizontal, normalizedSnaps, updateSize]
     );
 
-    // Attach document-level move/end listeners while dragging
+    // Attach document-level move/end listeners once per drag gesture
     useEffect(() => {
       if (!isDragging || typeof window === 'undefined') {
         return;
       }
 
-      let latestSize = currentSize;
-
-      const onPointerMove = (e: PointerEvent) => {
-        const next = moveDrag(e.clientX, e.clientY);
-        if (next !== undefined) latestSize = next;
-      };
-      const onPointerUp = () => finishDrag(latestSize);
-
-      const onMouseMove = (e: MouseEvent) => {
-        const next = moveDrag(e.clientX, e.clientY);
-        if (next !== undefined) latestSize = next;
-      };
-      const onMouseUp = () => finishDrag(latestSize);
-
+      const onPointerMove = (e: PointerEvent) => moveDrag(e.clientX, e.clientY);
+      const onMouseMove = (e: MouseEvent) => moveDrag(e.clientX, e.clientY);
       const onTouchMove = (e: TouchEvent) => {
         if (e.touches[0]) {
-          const next = moveDrag(e.touches[0].clientX, e.touches[0].clientY);
-          if (next !== undefined) latestSize = next;
+          moveDrag(e.touches[0].clientX, e.touches[0].clientY);
         }
       };
-      const onTouchEnd = () => finishDrag(latestSize);
+      const onEnd = () => finishDrag();
 
       window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerUp);
-      window.addEventListener('pointercancel', onPointerUp);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
       window.addEventListener('mousemove', onMouseMove);
-      window.addEventListener('mouseup', onMouseUp);
+      window.addEventListener('mouseup', onEnd);
       window.addEventListener('touchmove', onTouchMove, { passive: true });
-      window.addEventListener('touchend', onTouchEnd);
+      window.addEventListener('touchend', onEnd);
 
       return () => {
         window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', onPointerUp);
-        window.removeEventListener('pointercancel', onPointerUp);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
         window.removeEventListener('mousemove', onMouseMove);
-        window.removeEventListener('mouseup', onMouseUp);
+        window.removeEventListener('mouseup', onEnd);
         window.removeEventListener('touchmove', onTouchMove);
-        window.removeEventListener('touchend', onTouchEnd);
+        window.removeEventListener('touchend', onEnd);
       };
-    }, [isDragging, currentSize, moveDrag, finishDrag]);
+    }, [isDragging, moveDrag, finishDrag]);
 
     const handleBackdropClick = useCallback(() => {
       if (!backdrop) return;
       if (onBackdropClick) {
         onBackdropClick();
       } else if (closeOnBackdropClick) {
-        setOpen(false);
+        setOpenRef.current(false);
       }
-    }, [backdrop, onBackdropClick, closeOnBackdropClick, setOpen]);
+    }, [backdrop, onBackdropClick, closeOnBackdropClick]);
 
     if (!shouldRender) {
       return null;
@@ -423,6 +440,40 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ? '0 16px 16px 0'
             : '16px 0 0 16px';
 
+    const handleFirst = position === 'bottom' || position === 'right';
+    const handleElement = shouldShowHandle ? (
+      <div
+        data-testid="drawer-handle"
+        className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
+        onMouseDown={(e) => {
+          if (e.button === 0) startDrag(e.clientX, e.clientY);
+        }}
+        onTouchStart={(e) => {
+          if (e.touches[0]) startDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: isHorizontal ? '0 8px' : '10px 0',
+          cursor: draggable ? (isHorizontal ? 'ew-resize' : 'ns-resize') : 'default',
+          touchAction: 'none',
+          userSelect: 'none',
+          flexShrink: 0,
+          ...handleStyle
+        }}
+      >
+        <div
+          style={{
+            width: isHorizontal ? '4px' : '36px',
+            height: isHorizontal ? '36px' : '4px',
+            borderRadius: '9999px',
+            backgroundColor: '#d1d5db'
+          }}
+        />
+      </div>
+    ) : null;
+
     const content = (
       <>
         {backdrop && (
@@ -450,15 +501,33 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           aria-labelledby={ariaLabelledBy}
           aria-describedby={ariaDescribedBy}
           tabIndex={-1}
+          onMouseDown={
+            !shouldShowHandle && draggable
+              ? (e) => {
+                  if (e.button === 0 && !isInteractiveTarget(e.target)) {
+                    startDrag(e.clientX, e.clientY);
+                  }
+                }
+              : undefined
+          }
+          onTouchStart={
+            !shouldShowHandle && draggable
+              ? (e) => {
+                  if (e.touches[0] && !isInteractiveTarget(e.target)) {
+                    startDrag(e.touches[0].clientX, e.touches[0].clientY);
+                  }
+                }
+              : undefined
+          }
           className={`draggable-react-drawer ${className}`.trim()}
           style={{
             position: 'fixed',
             zIndex: zIndex + 1,
             backgroundColor: '#ffffff',
-            boxShadow: '0 -4px 24px rgba(0, 0, 0, 0.16)',
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2)',
             borderRadius: borderRadiusDefault,
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: isHorizontal ? 'row' : 'column',
             overflow: 'hidden',
             outline: 'none',
             transition: isDragging
@@ -468,38 +537,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ...style
           }}
         >
-          {showHandle && (
-            <div
-              data-testid="drawer-handle"
-              className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
-              onMouseDown={(e) => {
-                if (e.button === 0) startDrag(e.clientX, e.clientY);
-              }}
-              onTouchStart={(e) => {
-                if (e.touches[0]) startDrag(e.touches[0].clientX, e.touches[0].clientY);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: isHorizontal ? '0 8px' : '10px 0',
-                cursor: draggable ? (isHorizontal ? 'ew-resize' : 'ns-resize') : 'default',
-                touchAction: 'none',
-                userSelect: 'none',
-                flexShrink: 0
-              }}
-            >
-              <div
-                style={{
-                  width: isHorizontal ? '4px' : '36px',
-                  height: isHorizontal ? '36px' : '4px',
-                  borderRadius: '9999px',
-                  backgroundColor: '#d1d5db'
-                }}
-              />
-            </div>
-          )}
+          {handleFirst && handleElement}
           <div style={{ flex: 1, overflow: 'auto' }}>{children}</div>
+          {!handleFirst && handleElement}
         </div>
       </>
     );

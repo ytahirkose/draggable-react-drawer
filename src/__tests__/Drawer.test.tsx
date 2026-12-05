@@ -194,4 +194,123 @@ describe('Drawer Component', () => {
     );
     expect(html).toContain('SSR Content');
   });
+
+  it('focuses dialog on dynamic open, traps Tab, and restores focus on close', () => {
+    function Harness() {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button data-testid="trigger" onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <Drawer open={open} setOpen={setOpen} aria-label="Focus Drawer">
+            <button data-testid="first-btn">First</button>
+            <button data-testid="last-btn" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </Drawer>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByTestId('trigger');
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+
+    const firstBtn = screen.getByTestId('first-btn');
+    const lastBtn = screen.getByTestId('last-btn');
+
+    lastBtn.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(firstBtn);
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(lastBtn);
+
+    fireEvent.click(lastBtn);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('preserves snapTo target with inline onHeightChange and calls onCloseComplete', () => {
+    const ref = React.createRef<DrawerRef>();
+    const onCloseComplete = jest.fn();
+
+    function Controlled() {
+      const [open, setOpen] = React.useState(true);
+      const [size, setSize] = React.useState(0);
+      return (
+        <div>
+          <span data-testid="size">{size}</span>
+          <Drawer
+            ref={ref}
+            open={open}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+            onHeightChange={(next) => setSize(next)}
+            onCloseComplete={onCloseComplete}
+          >
+            <div>Content</div>
+          </Drawer>
+        </div>
+      );
+    }
+
+    render(<Controlled />);
+
+    act(() => {
+      ref.current?.snapTo(3); // 0.75 * 800 = 600px
+    });
+    expect(ref.current?.element).toHaveStyle('height: 600px');
+    expect(screen.getByTestId('size')).toHaveTextContent('600');
+
+    act(() => {
+      ref.current?.close();
+    });
+    act(() => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(onCloseComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports position="right" horizontal drag, top handle placement, dragHandle={false}, and handleStyle', () => {
+    const onSnapPointChange = jest.fn();
+    const setOpen = jest.fn();
+    const { rerender } = render(
+      <Drawer
+        open={true}
+        setOpen={setOpen}
+        position="right"
+        verticalRatio={50}
+        snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+        handleStyle={{ backgroundColor: 'rgb(240, 240, 240)' }}
+        onSnapPointChange={onSnapPointChange}
+      >
+        <div>Right Panel</div>
+      </Drawer>
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const handle = screen.getByTestId('drawer-handle');
+    expect(dialog).toHaveStyle('flex-direction: row');
+    expect(handle).toHaveStyle('background-color: rgb(240, 240, 240)');
+
+    // window.innerWidth defaults to 1024 in jsdom; 50% = 512px -> drag left 256px -> 768px (75% snap)
+    fireEvent.mouseDown(handle, { button: 0, clientX: 512 });
+    fireEvent.mouseMove(window, { clientX: 256 });
+    fireEvent.mouseUp(window);
+    expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
+
+    rerender(
+      <Drawer open={true} setOpen={setOpen} position="top" dragHandle={false}>
+        <div data-testid="panel-surface">Top Without Handle</div>
+      </Drawer>
+    );
+    expect(screen.queryByTestId('drawer-handle')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveStyle('flex-direction: column');
+  });
 });

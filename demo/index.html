@@ -1,23 +1,864 @@
 <!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Draggable React Drawer Demo</title>
-    <style>
-      body {
-        margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-          'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-          sans-serif;
-        -webkit-font-smoothing: antialiased;
-        -moz-osx-font-smoothing: grayscale;
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>draggable-react-drawer — Interactive Demo</title>
+  <meta name="description" content="Zero-dependency, accessible draggable drawer & bottom sheet component for React 18 & 19 with multi-position, snap points, focus trap, and imperative ref API." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230ea5e9'/%3E%3Crect x='14' y='28' width='36' height='24' rx='6' fill='white'/%3E%3Crect x='24' y='33' width='16' height='3' rx='1.5' fill='%230ea5e9'/%3E%3C/svg%3E" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@19.1.1",
+        "react/": "https://esm.sh/react@19.1.1/",
+        "react/jsx-runtime": "https://esm.sh/react@19.1.1/jsx-runtime",
+        "react-dom": "https://esm.sh/react-dom@19.1.1",
+        "react-dom/": "https://esm.sh/react-dom@19.1.1/",
+        "react-dom/client": "https://esm.sh/react-dom@19.1.1/client"
       }
-    </style>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+    }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --surface: #111827;
+      --surface-2: #1a2234;
+      --border: #263147;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --accent-strong: #0284c7;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --code-bg: #070a12;
+      --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+      --drawer-bg: #111827;
+      --drawer-text: #f3f4f6;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --accent-strong: #0369a1;
+      --accent-soft: rgba(2, 132, 199, 0.1);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.1);
+      --code-bg: #0f172a;
+      --shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+      --drawer-bg: #ffffff;
+      --drawer-text: #0f172a;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 56px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+
+    h1 {
+      font-size: clamp(1.45rem, 2.5vw, 2.1rem);
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+
+    .pill.accent {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent);
+    }
+
+    .pill.ok {
+      background: var(--ok-soft);
+      border-color: transparent;
+      color: var(--ok);
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.96rem;
+      max-width: 700px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn:hover { border-color: var(--accent); }
+    .btn:active { transform: translateY(1px); }
+
+    .btn-primary {
+      background: var(--accent-strong);
+      border-color: var(--accent-strong);
+      color: #fff;
+    }
+
+    .btn-primary:hover { filter: brightness(1.1); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .control-group { margin-bottom: 16px; }
+
+    .control-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.83rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .control-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+      font-size: 0.8rem;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent-strong);
+      cursor: pointer;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .seg-btn {
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-transform: capitalize;
+    }
+
+    .seg-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .preset-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin-top: 6px;
+    }
+
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .check-label input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent-strong);
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .stat-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .stat-val {
+      font-size: 1.1rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-top: 3px;
+    }
+
+    .snap-toolbar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    pre.code {
+      background: var(--code-bg);
+      color: #e2e8f0;
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      overflow-x: auto;
+      line-height: 1.55;
+      border: 1px solid var(--border);
+    }
+
+    .drawer-inner {
+      padding: 20px 24px 28px;
+      color: var(--drawer-text);
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .drawer-inner h2 {
+      font-size: 1.3rem;
+      margin-bottom: 8px;
+    }
+
+    .drawer-inner p {
+      color: var(--muted);
+      font-size: 0.93rem;
+      margin-bottom: 14px;
+    }
+
+    .drawer-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 14px 0 18px;
+    }
+
+    .drawer-note {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 0.86rem;
+      margin-top: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div>
+        <div class="brand-row">
+          <h1>draggable-react-drawer</h1>
+          <span class="pill accent">v2.1.0</span>
+          <span class="pill ok">~3.1 KB gzipped · 0 deps</span>
+          <span class="pill" id="runtime-badge">Initializing...</span>
+        </div>
+        <p class="subtitle">
+          Zero-dependency accessible draggable drawer for React 18 &amp; 19 with multi-position edges,
+          velocity-aware snap points, focus trapping, ESC/backdrop dismiss, and imperative ref controls.
+        </p>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="theme-btn">☀️ Light mode</button>
+        <a class="btn" href="https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">Full Guide</a>
+        <a class="btn btn-primary" href="https://github.com/ytahirkose/draggable-react-drawer" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </div>
+    </header>
+
+    <div id="app-root"></div>
+  </div>
+
+  <script type="module">
+    const SNAP_PRESETS = {
+      default: { label: '[0, 0.25, 0.5, 0.75, 1]', snaps: [0, 0.25, 0.5, 0.75, 1] },
+      thirds: { label: '[0, 0.35, 0.7, 1]', snaps: [0, 0.35, 0.7, 1] },
+      persistent: { label: '[0.25, 0.6, 1] (no 0)', snaps: [0.25, 0.6, 1] }
+    };
+
+    const htmlEl = document.documentElement;
+    const themeBtn = document.getElementById('theme-btn');
+    themeBtn.addEventListener('click', () => {
+      const next = htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      htmlEl.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'dark' ? '☀️ Light mode' : '🌙 Dark mode';
+    });
+
+    const runtimeBadge = document.getElementById('runtime-badge');
+    const rootEl = document.getElementById('app-root');
+
+    function buildSnippet(s) {
+      const lines = [
+        `<Drawer`,
+        `  ref={drawerRef}`,
+        `  open={open}`,
+        `  setOpen={setOpen}`,
+        `  position="${s.position}"`,
+        `  verticalRatio={${s.verticalRatio}}`,
+        `  snapPoints={[${s.snaps.join(', ')}]}`
+      ];
+      if (!s.backdrop) lines.push(`  backdrop={false}`);
+      if (!s.closeOnBackdropClick) lines.push(`  closeOnBackdropClick={false}`);
+      if (!s.closeOnEscape) lines.push(`  closeOnEscape={false}`);
+      if (!s.draggable) lines.push(`  draggable={false}`);
+      if (!s.dragHandle) lines.push(`  dragHandle={false}`);
+      lines.push(`  aria-label="Interactive Drawer"`, `>`, `  {children}`, `</Drawer>`);
+      return lines.join('\n');
+    }
+
+    function mountReactApp(React, createRoot, Drawer) {
+      const { useState, useRef, createElement: h } = React;
+      runtimeBadge.textContent = 'Live React 19 + dist/index.js';
+      runtimeBadge.className = 'pill ok';
+
+      function Playground() {
+        const drawerRef = useRef(null);
+        const [open, setOpen] = useState(false);
+        const [position, setPosition] = useState('bottom');
+        const [verticalRatio, setVerticalRatio] = useState(60);
+        const [snapKey, setSnapKey] = useState('default');
+        const [backdrop, setBackdrop] = useState(true);
+        const [closeOnBackdropClick, setCloseOnBackdropClick] = useState(true);
+        const [closeOnEscape, setCloseOnEscape] = useState(true);
+        const [draggable, setDraggable] = useState(true);
+        const [dragHandle, setDragHandle] = useState(true);
+
+        const [liveSize, setLiveSize] = useState(0);
+        const [lastSnap, setLastSnap] = useState('—');
+        const [closeCount, setCloseCount] = useState(0);
+
+        const snaps = SNAP_PRESETS[snapKey].snaps;
+
+        return h('div', { className: 'layout' },
+          h('aside', { className: 'card' },
+            h('div', { className: 'card-title' }, 'Drawer Configuration'),
+
+            h('div', { className: 'control-group' },
+              h('div', { className: 'control-label' }, h('span', null, 'position')),
+              h('div', { className: 'segmented' },
+                ['bottom', 'top', 'left', 'right'].map((pos) =>
+                  h('button', {
+                    key: pos,
+                    type: 'button',
+                    className: `seg-btn ${position === pos ? 'active' : ''}`,
+                    onClick: () => setPosition(pos)
+                  }, pos)
+                )
+              )
+            ),
+
+            h('div', { className: 'control-group' },
+              h('div', { className: 'control-label' },
+                h('span', null, 'verticalRatio (initial size %)'),
+                h('span', { className: 'control-value' }, `${verticalRatio}%`)
+              ),
+              h('input', {
+                type: 'range',
+                min: 25,
+                max: 95,
+                step: 5,
+                value: verticalRatio,
+                onChange: (e) => setVerticalRatio(Number(e.target.value))
+              })
+            ),
+
+            h('div', { className: 'control-group' },
+              h('div', { className: 'control-label' }, h('span', null, 'snapPoints')),
+              h('div', { className: 'preset-row' },
+                Object.entries(SNAP_PRESETS).map(([key, item]) =>
+                  h('button', {
+                    key,
+                    type: 'button',
+                    className: `chip ${snapKey === key ? 'active' : ''}`,
+                    onClick: () => setSnapKey(key)
+                  }, item.label)
+                )
+              )
+            ),
+
+            h('div', { className: 'checks' },
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: draggable, onChange: (e) => setDraggable(e.target.checked) }),
+                'draggable (drag & swipe-to-dismiss)'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: dragHandle, onChange: (e) => setDragHandle(e.target.checked) }),
+                'dragHandle (built-in pill indicator)'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: backdrop, onChange: (e) => setBackdrop(e.target.checked) }),
+                'backdrop'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: closeOnBackdropClick, onChange: (e) => setCloseOnBackdropClick(e.target.checked) }),
+                'closeOnBackdropClick'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: closeOnEscape, onChange: (e) => setCloseOnEscape(e.target.checked) }),
+                'closeOnEscape (ESC key)'
+              )
+            )
+          ),
+
+          h('main', { className: 'stack' },
+            h('section', { className: 'card' },
+              h('div', { className: 'card-title' },
+                h('span', null, 'Interactive Launcher & Live Telemetry'),
+                h('button', {
+                  type: 'button',
+                  className: 'btn btn-primary',
+                  onClick: () => setOpen(true)
+                }, `Open ${position} drawer`)
+              ),
+              h('div', { className: 'stats-grid' },
+                h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'State'),
+                  h('div', { className: 'stat-val' }, open ? 'Open' : 'Closed')
+                ),
+                h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'Live Size'),
+                  h('div', { className: 'stat-val' }, `${liveSize}px`)
+                ),
+                h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'Last Snap'),
+                  h('div', { className: 'stat-val' }, lastSnap)
+                ),
+                h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'onCloseComplete'),
+                  h('div', { className: 'stat-val' }, `${closeCount}×`)
+                )
+              ),
+              h('p', { style: { fontSize: '0.86rem', color: 'var(--muted)' } },
+                'Quick presets — launch any edge directly or drag the handle inside the open drawer:'
+              ),
+              h('div', { className: 'snap-toolbar' },
+                ['bottom', 'top', 'left', 'right'].map((pos) =>
+                  h('button', {
+                    key: pos,
+                    type: 'button',
+                    className: 'btn',
+                    onClick: () => { setPosition(pos); setOpen(true); }
+                  }, `Open ${pos}`)
+                )
+              )
+            ),
+
+            h('section', { className: 'card' },
+              h('div', { className: 'card-title' }, 'Configuration JSX'),
+              h('pre', { className: 'code' },
+                buildSnippet({ position, verticalRatio, snaps, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle })
+              )
+            )
+          ),
+
+          h(Drawer, {
+            ref: drawerRef,
+            open,
+            setOpen,
+            position,
+            verticalRatio,
+            snapPoints: snaps,
+            backdrop,
+            closeOnBackdropClick,
+            closeOnEscape,
+            draggable,
+            dragHandle,
+            style: {
+              backgroundColor: 'var(--drawer-bg)',
+              color: 'var(--drawer-text)',
+              border: '1px solid var(--border)'
+            },
+            onHeightChange: (size) => setLiveSize(size),
+            onSnapPointChange: (pt, idx) => setLastSnap(`${Math.round(pt * 100)}% (#${idx})`),
+            onCloseComplete: () => setCloseCount((c) => c + 1),
+            'aria-label': 'Interactive Demo Drawer'
+          },
+            h('div', { className: 'drawer-inner' },
+              h('h2', null, `Edge: ${position.toUpperCase()} · Live Size: ${liveSize}px`),
+              h('p', null,
+                draggable
+                  ? (dragHandle
+                    ? 'Drag the handle pill to resize across snap points, or swipe past dismissThreshold (25%) to close.'
+                    : 'dragHandle is hidden — drag directly on non-interactive panel areas, or use the snapTo() buttons below!')
+                  : 'Dragging is disabled. Use snapTo(), backdrop click, or Escape to control the drawer.'
+              ),
+              h('div', { className: 'drawer-pill-row' },
+                snaps.map((pt, idx) =>
+                  h('button', {
+                    key: `${pt}-${idx}`,
+                    type: 'button',
+                    className: 'btn',
+                    onClick: () => drawerRef.current?.snapTo(idx)
+                  }, pt === 0 ? 'snapTo(0) · Dismiss' : `snapTo(${idx}) · ${Math.round(pt * 100)}%`)
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'btn btn-primary',
+                  onClick: () => drawerRef.current?.close()
+                }, 'ref.close()')
+              ),
+              h('div', { className: 'drawer-note' },
+                h('strong', null, 'Focus Trap & Accessibility: '),
+                'Press Tab / Shift+Tab to cycle inside this dialog, or press Escape to dismiss and restore focus to your trigger button.'
+              )
+            )
+          )
+        );
+      }
+
+      createRoot(rootEl).render(h(Playground));
+    }
+
+    function mountFallbackApp() {
+      runtimeBadge.textContent = 'Standalone Physics Mode';
+      runtimeBadge.className = 'pill accent';
+
+      const state = {
+        open: false,
+        position: 'bottom',
+        verticalRatio: 60,
+        snapKey: 'default',
+        backdrop: true,
+        closeOnBackdropClick: true,
+        closeOnEscape: true,
+        draggable: true,
+        dragHandle: true,
+        size: 0,
+        lastSnap: '—',
+        closeCount: 0
+      };
+
+      rootEl.innerHTML = `
+        <div class="layout">
+          <aside class="card">
+            <div class="card-title">Drawer Configuration</div>
+            <div class="control-group">
+              <div class="control-label"><span>position</span></div>
+              <div class="segmented" id="fb-pos"></div>
+            </div>
+            <div class="control-group">
+              <div class="control-label"><span>verticalRatio</span><span class="control-value" id="fb-ratio-val">60%</span></div>
+              <input id="fb-ratio" type="range" min="25" max="95" step="5" value="60" />
+            </div>
+            <div class="checks">
+              <label class="check-label"><input id="fb-draggable" type="checkbox" checked /> draggable</label>
+              <label class="check-label"><input id="fb-handle" type="checkbox" checked /> dragHandle</label>
+              <label class="check-label"><input id="fb-backdrop" type="checkbox" checked /> backdrop</label>
+              <label class="check-label"><input id="fb-escape" type="checkbox" checked /> closeOnEscape</label>
+            </div>
+          </aside>
+          <main class="stack">
+            <section class="card">
+              <div class="card-title">
+                <span>Interactive Launcher &amp; Live Telemetry</span>
+                <button type="button" class="btn btn-primary" id="fb-open">Open Drawer</button>
+              </div>
+              <div class="stats-grid">
+                <div class="stat-box"><div class="stat-label">State</div><div class="stat-val" id="fb-state">Closed</div></div>
+                <div class="stat-box"><div class="stat-label">Live Size</div><div class="stat-val" id="fb-size">0px</div></div>
+                <div class="stat-box"><div class="stat-label">Last Snap</div><div class="stat-val" id="fb-snap">—</div></div>
+                <div class="stat-box"><div class="stat-label">onCloseComplete</div><div class="stat-val" id="fb-closes">0×</div></div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-title"><span>Configuration JSX</span></div>
+              <pre class="code" id="fb-code"></pre>
+            </section>
+          </main>
+        </div>
+        <div id="fb-backdrop-el" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;"></div>
+        <div id="fb-panel" role="dialog" aria-modal="true" style="display:none;position:fixed;z-index:1001;background:var(--drawer-bg);color:var(--drawer-text);border:1px solid var(--border);box-shadow:0 8px 32px rgba(0,0,0,0.28);overflow:hidden;flex-direction:column;">
+          <div id="fb-handle-el" style="display:flex;align-items:center;justify-content:center;padding:10px 0;cursor:ns-resize;touch-action:none;user-select:none;flex-shrink:0;">
+            <div style="width:36px;height:4px;border-radius:9999px;background:#9ca3af;"></div>
+          </div>
+          <div class="drawer-inner" style="flex:1;overflow:auto;">
+            <h2 id="fb-drawer-title">Drawer</h2>
+            <p>Drag the handle to snap across 0%, 25%, 50%, 75%, 100%, or use the buttons below.</p>
+            <div class="drawer-pill-row" id="fb-snap-btns"></div>
+          </div>
+        </div>
+      `;
+
+      const posWrap = document.getElementById('fb-pos');
+      ['bottom', 'top', 'left', 'right'].forEach((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `seg-btn ${state.position === p ? 'active' : ''}`;
+        b.textContent = p;
+        b.addEventListener('click', () => {
+          state.position = p;
+          posWrap.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('active', x.textContent === p));
+          updateCode();
+        });
+        posWrap.appendChild(b);
+      });
+
+      const backdropEl = document.getElementById('fb-backdrop-el');
+      const panelEl = document.getElementById('fb-panel');
+      const handleEl = document.getElementById('fb-handle-el');
+      const snapBtnsWrap = document.getElementById('fb-snap-btns');
+      const snaps = SNAP_PRESETS.default.snaps;
+
+      function viewportFor(pos) {
+        return pos === 'left' || pos === 'right' ? window.innerWidth : window.innerHeight;
+      }
+
+      function applySize(px) {
+        state.size = Math.max(0, Math.round(px));
+        document.getElementById('fb-size').textContent = `${state.size}px`;
+        const horiz = state.position === 'left' || state.position === 'right';
+        panelEl.style.top = horiz ? '0' : (state.position === 'top' ? '0' : '');
+        panelEl.style.bottom = horiz ? '0' : (state.position === 'bottom' ? '0' : '');
+        panelEl.style.left = !horiz ? '0' : (state.position === 'left' ? '0' : '');
+        panelEl.style.right = !horiz ? '0' : (state.position === 'right' ? '0' : '');
+        panelEl.style.width = horiz ? `${state.size}px` : '100%';
+        panelEl.style.height = horiz ? '100%' : `${state.size}px`;
+        panelEl.style.flexDirection = horiz ? 'row' : 'column';
+        handleEl.style.display = state.dragHandle ? 'flex' : 'none';
+        handleEl.style.cursor = state.draggable ? (horiz ? 'ew-resize' : 'ns-resize') : 'default';
+        handleEl.style.padding = horiz ? '0 8px' : '10px 0';
+        const pill = handleEl.firstElementChild;
+        pill.style.width = horiz ? '4px' : '36px';
+        pill.style.height = horiz ? '36px' : '4px';
+        document.getElementById('fb-drawer-title').textContent = `Edge: ${state.position.toUpperCase()} · ${state.size}px`;
+      }
+
+      function closeDrawer() {
+        state.open = false;
+        applySize(0);
+        backdropEl.style.display = 'none';
+        panelEl.style.display = 'none';
+        state.closeCount += 1;
+        document.getElementById('fb-state').textContent = 'Closed';
+        document.getElementById('fb-closes').textContent = `${state.closeCount}×`;
+      }
+
+      function openDrawer() {
+        state.open = true;
+        backdropEl.style.display = state.backdrop ? 'block' : 'none';
+        panelEl.style.display = 'flex';
+        panelEl.style.transition = 'all 0.25s ease-in-out';
+        applySize(viewportFor(state.position) * (state.verticalRatio / 100));
+        document.getElementById('fb-state').textContent = 'Open';
+      }
+
+      function updateCode() {
+        document.getElementById('fb-code').textContent = buildSnippet({
+          ...state,
+          snaps,
+          closeOnBackdropClick: true
+        });
+      }
+
+      snaps.forEach((pt, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = pt === 0 ? 'Close' : `snapTo(${idx}) · ${Math.round(pt * 100)}%`;
+        b.addEventListener('click', () => {
+          state.lastSnap = `${Math.round(pt * 100)}% (#${idx})`;
+          document.getElementById('fb-snap').textContent = state.lastSnap;
+          if (pt === 0) closeDrawer();
+          else applySize(viewportFor(state.position) * pt);
+        });
+        snapBtnsWrap.appendChild(b);
+      });
+
+      let dragging = false, startCoord = 0, startSize = 0;
+      handleEl.addEventListener('pointerdown', (e) => {
+        if (!state.draggable) return;
+        dragging = true;
+        panelEl.style.transition = 'none';
+        const horiz = state.position === 'left' || state.position === 'right';
+        startCoord = horiz ? e.clientX : e.clientY;
+        startSize = state.size;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const horiz = state.position === 'left' || state.position === 'right';
+        const raw = (horiz ? e.clientX : e.clientY) - startCoord;
+        const delta = state.position === 'bottom' || state.position === 'right' ? -raw : raw;
+        applySize(Math.min(viewportFor(state.position), Math.max(0, startSize + delta)));
+      });
+      window.addEventListener('pointerup', () => {
+        if (!dragging) return;
+        dragging = false;
+        panelEl.style.transition = 'all 0.25s ease-in-out';
+        const vp = viewportFor(state.position);
+        const ratio = vp > 0 ? state.size / vp : 0;
+        if (ratio <= 0.25) { closeDrawer(); return; }
+        let best = 0.5;
+        snaps.filter((s) => s > 0).forEach((s) => {
+          if (Math.abs(ratio - s) < Math.abs(ratio - best)) best = s;
+        });
+        applySize(vp * best);
+        state.lastSnap = `${Math.round(best * 100)}%`;
+        document.getElementById('fb-snap').textContent = state.lastSnap;
+      });
+
+      backdropEl.addEventListener('click', () => closeDrawer());
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && state.open && state.closeOnEscape) closeDrawer();
+      });
+      document.getElementById('fb-open').addEventListener('click', openDrawer);
+      document.getElementById('fb-ratio').addEventListener('input', (e) => {
+        state.verticalRatio = Number(e.target.value);
+        document.getElementById('fb-ratio-val').textContent = `${state.verticalRatio}%`;
+        updateCode();
+      });
+      document.getElementById('fb-draggable').addEventListener('change', (e) => { state.draggable = e.target.checked; updateCode(); });
+      document.getElementById('fb-handle').addEventListener('change', (e) => { state.dragHandle = e.target.checked; updateCode(); });
+      document.getElementById('fb-backdrop').addEventListener('change', (e) => { state.backdrop = e.target.checked; updateCode(); });
+      document.getElementById('fb-escape').addEventListener('change', (e) => { state.closeOnEscape = e.target.checked; updateCode(); });
+
+      updateCode();
+    }
+
+    const distEntry = window.location.pathname.includes('/demo/') ? '../dist/index.js' : './dist/index.js';
+    if (window.location.protocol === 'file:') {
+      mountFallbackApp();
+    } else {
+      try {
+        const [ReactMod, ReactDOMClient, Lib] = await Promise.all([
+          import('react'),
+          import('react-dom/client'),
+          import(distEntry)
+        ]);
+        mountReactApp(ReactMod.default || ReactMod, ReactDOMClient.createRoot, Lib.Drawer);
+      } catch {
+        mountFallbackApp();
+      }
+    }
+  </script>
+</body>
 </html>

@@ -32,6 +32,8 @@ export interface DrawerProps {
   draggable?: boolean;
   /** Render a drag handle indicator (default: true) */
   showHandle?: boolean;
+  /** Ergonomic alias for `showHandle`; overrides `showHandle` when provided */
+  dragHandle?: boolean;
   /** Lock document.body scroll while drawer is open (default: true) */
   lockScroll?: boolean;
   /** Fraction of viewport size below which dragging dismisses the drawer (default: 0.25) */
@@ -46,6 +48,8 @@ export interface DrawerProps {
   style?: CSSProperties;
   /** Additional CSS class for the drag handle */
   handleClassName?: string;
+  /** Inline styles for the drag handle wrapper */
+  handleStyle?: CSSProperties;
   /** Additional CSS class for the backdrop */
   backdropClassName?: string;
   /** Inline styles for the backdrop */

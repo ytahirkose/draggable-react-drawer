@@ -1,4 +1,7 @@
 src
+docs
+demo
+_site
 rollup.config.js
 .babelrc
 .idea*
