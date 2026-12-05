@@ -9,7 +9,7 @@ Complete reference for native zero-dependency dragging, snap points, multi-posit
 
 ## Architecture & Zero Dependencies
 
-Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, velocity-based swipe dismissal, snap interpolation, scroll locking, and ARIA focus management natively in ~3.1 KB gzipped — with **zero runtime dependencies** (`react` and `react-dom` >= 18 are peer dependencies).
+Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, velocity-based swipe dismissal, nested scrollable content handoff, optional velocity-preserving spring physics, scroll locking, and ARIA focus management natively — with **zero runtime dependencies** (`react` and `react-dom` >= 18 are peer dependencies).
 
 ---
 
@@ -25,6 +25,8 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Normalized viewport snap points (`0`–`1`) |
 | `animationDuration` | `number` | `300` | Open/close transition duration in `ms` |
 | `draggable` | `boolean` | `true` | Enable drag-to-resize and swipe-to-dismiss |
+| `nestedScroll` | `boolean` | `true` | Hand off nested scrollable lists at boundaries before dragging the drawer |
+| `spring` | `boolean \| SpringConfig` | `false` | Enable velocity-preserving `requestAnimationFrame` spring physics (`{ stiffness, damping, mass }`) |
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
 | `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
 | `dismissThreshold` | `number` | `0.25` | Viewport ratio below which drag closes (when `0` is in `snapPoints`) |
@@ -105,6 +107,38 @@ The drag axis, handle orientation, handle edge placement, and border radius auto
 ```
 
 When `dragHandle={false}` (or `showHandle={false}`) is passed while `draggable={true}`, non-interactive panel areas remain draggable while clicks on `button`, `a`, `input`, `textarea`, `select`, and `[data-no-drag]` elements behave normally.
+
+---
+
+## Nested Scrollable Content Handoff (`nestedScroll`)
+
+Enabled by default (`nestedScroll={true}`), `Drawer` walks ancestors from `e.target` up to the drawer container to detect scrollable containers (`overflowY: 'auto' | 'scroll'` with `scrollHeight > clientHeight`, or `overflowX` with `scrollWidth > clientWidth`):
+
+- **`bottom`:** Dragging down (`deltaY > 0`) only initiates drawer drag when scrollable Y ancestors have `scrollTop <= 0`; scrolling inside the list (`scrollTop > 0` or dragging up) scrolls the list cleanly.
+- **`top`:** Dragging up (`deltaY < 0`) requires `scrollTop + clientHeight >= scrollHeight - 1`.
+- **`right`:** Dragging right (`deltaX > 0`) requires `scrollLeft <= 0`.
+- **`left`:** Dragging left (`deltaX < 0`) requires `scrollLeft + clientWidth >= scrollWidth - 1`.
+- **Handles & Headers:** Dragging on `.draggable-react-drawer-handle`, `.drawer-handle`, or non-scrollable header elements always drags the drawer directly.
+
+---
+
+## Velocity-Preserving Spring Physics (`spring`)
+
+Pass `spring={true}` or `spring={{ stiffness: 260, damping: 26, mass: 1 }}` (`SpringConfig`) to animate open, close, `snapTo`, and drag-release transitions using a zero-dependency semi-implicit Euler damped harmonic oscillator on `requestAnimationFrame`:
+
+```tsx
+import { Drawer, type SpringConfig } from 'draggable-react-drawer';
+
+const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
+
+<Drawer open={open} setOpen={setOpen} spring={spring} verticalRatio={65}>
+  <ScrollableReleaseNotes />
+</Drawer>
+```
+
+- Preserves drag release velocity on snap and swipe-to-dismiss.
+- Cancels cleanly via `cancelAnimationFrame` on unmount or when a new drag gesture starts.
+- Automatically falls back to standard CSS transitions when `prefers-reduced-motion: reduce` is active or `requestAnimationFrame` is unavailable.
 
 ---
 

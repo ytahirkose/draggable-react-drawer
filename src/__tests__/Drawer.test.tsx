@@ -313,4 +313,413 @@ describe('Drawer Component', () => {
     expect(screen.queryByTestId('drawer-handle')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toHaveStyle('flex-direction: column');
   });
+
+  describe('nestedScroll handoff', () => {
+    function setupScrollMetrics(
+      el: HTMLElement,
+      metrics: {
+        scrollHeight?: number;
+        clientHeight?: number;
+        scrollTop?: number;
+        scrollWidth?: number;
+        clientWidth?: number;
+        scrollLeft?: number;
+      }
+    ) {
+      if (metrics.scrollHeight !== undefined) {
+        Object.defineProperty(el, 'scrollHeight', { configurable: true, value: metrics.scrollHeight });
+      }
+      if (metrics.clientHeight !== undefined) {
+        Object.defineProperty(el, 'clientHeight', { configurable: true, value: metrics.clientHeight });
+      }
+      if (metrics.scrollTop !== undefined) {
+        Object.defineProperty(el, 'scrollTop', { configurable: true, writable: true, value: metrics.scrollTop });
+      }
+      if (metrics.scrollWidth !== undefined) {
+        Object.defineProperty(el, 'scrollWidth', { configurable: true, value: metrics.scrollWidth });
+      }
+      if (metrics.clientWidth !== undefined) {
+        Object.defineProperty(el, 'clientWidth', { configurable: true, value: metrics.clientWidth });
+      }
+      if (metrics.scrollLeft !== undefined) {
+        Object.defineProperty(el, 'scrollLeft', { configurable: true, writable: true, value: metrics.scrollLeft });
+      }
+    }
+
+    it('blocks bottom drawer drag while scrolling list or when scrollTop > 0, and hands off at scrollTop <= 0', () => {
+      const setOpen = jest.fn();
+      const onHeightChange = jest.fn();
+      const onSnapPointChange = jest.fn();
+
+      render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="bottom"
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onHeightChange={onHeightChange}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="header">Release Notes Header</div>
+          <div data-testid="scroll-list" style={{ overflowY: 'auto', height: '200px' }}>
+            <div data-testid="list-item">Item 1</div>
+          </div>
+        </Drawer>
+      );
+
+      const list = screen.getByTestId('scroll-list');
+      const item = screen.getByTestId('list-item');
+      setupScrollMetrics(list, { scrollHeight: 800, clientHeight: 200, scrollTop: 120 });
+
+      onHeightChange.mockClear();
+
+      // 1) scrollTop > 0 and dragging down -> must NOT drag drawer
+      fireEvent.mouseDown(item, { button: 0, clientY: 450 });
+      fireEvent.mouseMove(window, { clientY: 620 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // 2) scrollTop === 0, but dragging UP (deltaY < 0, scrolling into list) -> must NOT drag drawer
+      list.scrollTop = 0;
+      fireEvent.mouseDown(item, { button: 0, clientY: 500 });
+      fireEvent.mouseMove(window, { clientY: 350 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // 3) scrollTop === 0 and dragging DOWN (deltaY > 0) -> hands off to drawer drag and dismisses!
+      fireEvent.mouseDown(item, { button: 0, clientY: 450 });
+      fireEvent.mouseMove(window, { clientY: 750 });
+      fireEvent.mouseUp(window);
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+    });
+
+    it('still drags cleanly from .drawer-handle or non-scrollable header even when list is scrolled', () => {
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+
+      render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="bottom"
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="non-scroll-header">Sticky Header</div>
+          <div data-testid="scroll-list" style={{ overflowY: 'auto' }}>
+            <div>Scrolled Item</div>
+          </div>
+        </Drawer>
+      );
+
+      const list = screen.getByTestId('scroll-list');
+      setupScrollMetrics(list, { scrollHeight: 800, clientHeight: 200, scrollTop: 250 });
+
+      // Non-scrollable header drags up to 75% (400px -> 600px)
+      fireEvent.mouseDown(screen.getByTestId('non-scroll-header'), { button: 0, clientY: 500 });
+      fireEvent.mouseMove(window, { clientY: 300 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.75, 3);
+
+      // Built-in handle also drags down cleanly regardless of list scrollTop (slow drag snaps to 0.5)
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 300 });
+      act(() => {
+        jest.advanceTimersByTime(600);
+      });
+      fireEvent.mouseMove(window, { clientY: 500 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.5, 2);
+    });
+
+    it('enforces symmetric boundaries for top, left, and right drawers, and allows bypass with nestedScroll={false}', () => {
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+
+      // TOP position: requires scrollTop + clientHeight >= scrollHeight - 1 when dragging up (deltaY < 0)
+      const { rerender } = render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="top"
+          verticalRatio={50}
+          snapPoints={[0, 0.5, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="top-scroll" style={{ overflowY: 'auto' }}>
+            Top Scroll Content
+          </div>
+        </Drawer>
+      );
+
+      const topScroll = screen.getByTestId('top-scroll');
+      setupScrollMetrics(topScroll, { scrollHeight: 500, clientHeight: 200, scrollTop: 100 });
+
+      fireEvent.mouseDown(topScroll, { button: 0, clientY: 300 });
+      fireEvent.mouseMove(window, { clientY: 150 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      topScroll.scrollTop = 300; // 300 + 200 >= 499
+      fireEvent.mouseDown(topScroll, { button: 0, clientY: 300 });
+      fireEvent.mouseMove(window, { clientY: 50 });
+      fireEvent.mouseUp(window);
+      expect(setOpen).toHaveBeenCalledWith(false);
+
+      // RIGHT position: requires scrollLeft <= 0 when dragging right (deltaX > 0)
+      setOpen.mockClear();
+      onSnapPointChange.mockClear();
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="right"
+          verticalRatio={50}
+          snapPoints={[0, 0.5, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="right-scroll" style={{ overflowX: 'scroll' }}>
+            Wide Horizontal Table
+          </div>
+        </Drawer>
+      );
+
+      const rightScroll = screen.getByTestId('right-scroll');
+      setupScrollMetrics(rightScroll, { scrollWidth: 900, clientWidth: 300, scrollLeft: 80 });
+
+      fireEvent.mouseDown(rightScroll, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 850 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      rightScroll.scrollLeft = 0;
+      fireEvent.mouseDown(rightScroll, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 950 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+
+      // LEFT position: requires scrollLeft + clientWidth >= scrollWidth - 1 when dragging left (deltaX < 0)
+      setOpen.mockClear();
+      onSnapPointChange.mockClear();
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="left"
+          verticalRatio={50}
+          snapPoints={[0, 0.5, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="left-scroll" style={{ overflowX: 'auto' }}>
+            Wide Left Content
+          </div>
+        </Drawer>
+      );
+
+      const leftScroll = screen.getByTestId('left-scroll');
+      setupScrollMetrics(leftScroll, { scrollWidth: 900, clientWidth: 300, scrollLeft: 100 });
+
+      fireEvent.mouseDown(leftScroll, { button: 0, clientX: 400 });
+      fireEvent.mouseMove(window, { clientX: 100 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      leftScroll.scrollLeft = 600; // 600 + 300 >= 899
+      fireEvent.mouseDown(leftScroll, { button: 0, clientX: 400 });
+      fireEvent.mouseMove(window, { clientX: 50 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+
+      // nestedScroll={false} bypasses scroll check
+      setOpen.mockClear();
+      onSnapPointChange.mockClear();
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="bottom"
+          verticalRatio={50}
+          snapPoints={[0, 0.5, 1]}
+          nestedScroll={false}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="bypass-scroll" style={{ overflowY: 'auto' }}>
+            Bypassed Scroll
+          </div>
+        </Drawer>
+      );
+      const bypassScroll = screen.getByTestId('bypass-scroll');
+      setupScrollMetrics(bypassScroll, { scrollHeight: 900, clientHeight: 200, scrollTop: 200 });
+      fireEvent.mouseDown(bypassScroll, { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 750 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+    });
+  });
+
+  describe('spring physics animation', () => {
+    it('animates snap settle with requestAnimationFrame and preserves release velocity', () => {
+      const onHeightChange = jest.fn();
+      const onSnapPointChange = jest.fn();
+      const setOpen = jest.fn();
+
+      render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={{ stiffness: 280, damping: 24, mass: 1 }}
+          onHeightChange={onHeightChange}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Spring Content</div>
+        </Drawer>
+      );
+
+      // Flush initial open rAF
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      onHeightChange.mockClear();
+
+      const handle = screen.getByTestId('drawer-handle');
+      // Start at 400px (50%), drag to 550px (68.75% -> snaps to 75% = 600px)
+      fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+      act(() => {
+        jest.advanceTimersByTime(20);
+      });
+      fireEvent.mouseMove(window, { clientY: 250 });
+      fireEvent.mouseUp(window);
+
+      expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
+      // During active spring rAF, CSS transition is disabled
+      expect(screen.getByRole('dialog')).toHaveStyle('transition: none');
+
+      act(() => {
+        jest.advanceTimersByTime(1200);
+      });
+
+      // Multiple intermediate spring frames emitted before settling at 600px
+      expect(onHeightChange.mock.calls.length).toBeGreaterThan(3);
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 600px');
+      expect(screen.getByRole('dialog')).toHaveStyle('transition: height 300ms ease-in-out');
+    });
+
+    it('cancels spring animation via cancelAnimationFrame on new drag start and unmount', () => {
+      const cancelSpy = jest.spyOn(globalThis, 'cancelAnimationFrame');
+      const setOpen = jest.fn();
+
+      const { unmount } = render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={true}
+        >
+          <div>Spring Cancel Test</div>
+        </Drawer>
+      );
+
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+
+      const handle = screen.getByTestId('drawer-handle');
+      // Release drag to start spring settle toward 600px
+      fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 240 });
+      fireEvent.mouseUp(window);
+
+      cancelSpy.mockClear();
+      // Interrupt spring with new drag start
+      fireEvent.mouseDown(handle, { button: 0, clientY: 240 });
+      expect(cancelSpy).toHaveBeenCalled();
+
+      // Release again and unmount mid-spring
+      fireEvent.mouseMove(window, { clientY: 100 });
+      fireEvent.mouseUp(window);
+      cancelSpy.mockClear();
+      unmount();
+      expect(cancelSpy).toHaveBeenCalled();
+    });
+
+    it('falls back to standard reduced-motion / no-rAF settle when prefers-reduced-motion is reduce', () => {
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockReturnValue({
+          matches: true,
+          media: '(prefers-reduced-motion: reduce)',
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+          dispatchEvent: jest.fn()
+        })
+      });
+
+      try {
+        const ref = React.createRef<DrawerRef>();
+        const setOpen = jest.fn();
+        render(
+          <Drawer
+            ref={ref}
+            open={true}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.5, 1]}
+            spring={true}
+          >
+            <div>Reduced Motion Spring Fallback</div>
+          </Drawer>
+        );
+
+        act(() => {
+          ref.current?.snapTo(2); // 100% -> 800px immediately without rAF spring loop
+        });
+        expect(ref.current?.element).toHaveStyle('height: 800px');
+        expect(ref.current?.element).toHaveStyle('transition: height 0ms ease-in-out');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          value: origMatchMedia
+        });
+      }
+    });
+
+    it('falls back gracefully when requestAnimationFrame is unavailable', () => {
+      const origRaf = globalThis.requestAnimationFrame;
+      (globalThis as any).requestAnimationFrame = undefined;
+
+      try {
+        const ref = React.createRef<DrawerRef>();
+        const setOpen = jest.fn();
+        render(
+          <Drawer
+            ref={ref}
+            open={true}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.5, 1]}
+            spring={true}
+          >
+            <div>No rAF Spring Fallback</div>
+          </Drawer>
+        );
+
+        act(() => {
+          ref.current?.snapTo(2);
+        });
+        expect(ref.current?.element).toHaveStyle('height: 800px');
+      } finally {
+        globalThis.requestAnimationFrame = origRaf;
+      }
+    });
+  });
 });

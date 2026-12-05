@@ -372,6 +372,56 @@
       font-size: 0.86rem;
       margin-top: 14px;
     }
+
+    .drawer-header-box {
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 12px;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .activity-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 14px 0 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .activity-list {
+      max-height: 220px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-2);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .activity-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+
+    .activity-meta {
+      color: var(--muted);
+      font-size: 0.74rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -380,13 +430,13 @@
       <div>
         <div class="brand-row">
           <h1>draggable-react-drawer</h1>
-          <span class="pill accent">v2.1.0</span>
-          <span class="pill ok">~3.1 KB gzipped · 0 deps</span>
+          <span class="pill accent">v2.2.0</span>
+          <span class="pill ok">~4.5 KB gzipped · 0 deps</span>
           <span class="pill" id="runtime-badge">Initializing...</span>
         </div>
         <p class="subtitle">
           Zero-dependency accessible draggable drawer for React 18 &amp; 19 with multi-position edges,
-          velocity-aware snap points, focus trapping, ESC/backdrop dismiss, and imperative ref controls.
+          nested scroll handoff, velocity-preserving spring physics, focus trapping, and imperative ref controls.
         </p>
       </div>
       <div class="actions">
@@ -417,6 +467,25 @@
     const runtimeBadge = document.getElementById('runtime-badge');
     const rootEl = document.getElementById('app-root');
 
+    const RELEASE_ITEMS = Array.from({ length: 40 }, (_, i) => {
+      const idx = i + 1;
+      const tags = ['Spring', 'Scroll', 'A11y', 'Snap', 'Perf'];
+      const tag = tags[i % tags.length];
+      const titles = [
+        'Velocity-preserving semi-implicit Euler spring settle',
+        'Nested scrollable list boundary handoff (scrollTop <= 0)',
+        'Focus trap & restoration across keyboard navigation',
+        'Multi-edge snap points across bottom/top/left/right',
+        'Zero-churn window drag listeners & rAF cleanup'
+      ];
+      return {
+        id: idx,
+        tag,
+        title: `#${String(idx).padStart(2, '0')} · ${titles[i % titles.length]}`,
+        ver: idx <= 8 ? 'v2.2.0' : idx <= 20 ? 'v2.1.0' : 'v2.0.x'
+      };
+    });
+
     function buildSnippet(s) {
       const lines = [
         `<Drawer`,
@@ -427,6 +496,8 @@
         `  verticalRatio={${s.verticalRatio}}`,
         `  snapPoints={[${s.snaps.join(', ')}]}`
       ];
+      if (s.spring) lines.push(`  spring={{ stiffness: 260, damping: 24, mass: 1 }}`);
+      if (!s.nestedScroll) lines.push(`  nestedScroll={false}`);
       if (!s.backdrop) lines.push(`  backdrop={false}`);
       if (!s.closeOnBackdropClick) lines.push(`  closeOnBackdropClick={false}`);
       if (!s.closeOnEscape) lines.push(`  closeOnEscape={false}`);
@@ -445,8 +516,10 @@
         const drawerRef = useRef(null);
         const [open, setOpen] = useState(false);
         const [position, setPosition] = useState('bottom');
-        const [verticalRatio, setVerticalRatio] = useState(60);
+        const [verticalRatio, setVerticalRatio] = useState(65);
         const [snapKey, setSnapKey] = useState('default');
+        const [spring, setSpring] = useState(true);
+        const [nestedScroll, setNestedScroll] = useState(true);
         const [backdrop, setBackdrop] = useState(true);
         const [closeOnBackdropClick, setCloseOnBackdropClick] = useState(true);
         const [closeOnEscape, setCloseOnEscape] = useState(true);
@@ -456,6 +529,7 @@
         const [liveSize, setLiveSize] = useState(0);
         const [lastSnap, setLastSnap] = useState('—');
         const [closeCount, setCloseCount] = useState(0);
+        const [listScrollTop, setListScrollTop] = useState(0);
 
         const snaps = SNAP_PRESETS[snapKey].snaps;
 
@@ -508,6 +582,14 @@
 
             h('div', { className: 'checks' },
               h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: spring, onChange: (e) => setSpring(e.target.checked) }),
+                'spring (velocity-preserving physics)'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: nestedScroll, onChange: (e) => setNestedScroll(e.target.checked) }),
+                'nestedScroll (scroll handoff at edge)'
+              ),
+              h('label', { className: 'check-label' },
                 h('input', { type: 'checkbox', checked: draggable, onChange: (e) => setDraggable(e.target.checked) }),
                 'draggable (drag & swipe-to-dismiss)'
               ),
@@ -554,12 +636,12 @@
                   h('div', { className: 'stat-val' }, lastSnap)
                 ),
                 h('div', { className: 'stat-box' },
-                  h('div', { className: 'stat-label' }, 'onCloseComplete'),
-                  h('div', { className: 'stat-val' }, `${closeCount}×`)
+                  h('div', { className: 'stat-label' }, 'Physics'),
+                  h('div', { className: 'stat-val' }, spring ? 'Spring' : 'CSS Ease')
                 )
               ),
               h('p', { style: { fontSize: '0.86rem', color: 'var(--muted)' } },
-                'Quick presets — launch any edge directly or drag the handle inside the open drawer:'
+                'Quick presets — launch any edge directly or test the 40-item Scrollable Release Notes list inside the Bottom Drawer:'
               ),
               h('div', { className: 'snap-toolbar' },
                 ['bottom', 'top', 'left', 'right'].map((pos) =>
@@ -576,7 +658,7 @@
             h('section', { className: 'card' },
               h('div', { className: 'card-title' }, 'Configuration JSX'),
               h('pre', { className: 'code' },
-                buildSnippet({ position, verticalRatio, snaps, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle })
+                buildSnippet({ position, verticalRatio, snaps, spring, nestedScroll, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle })
               )
             )
           ),
@@ -588,6 +670,8 @@
             position,
             verticalRatio,
             snapPoints: snaps,
+            spring: spring ? { stiffness: 260, damping: 24, mass: 1 } : false,
+            nestedScroll,
             backdrop,
             closeOnBackdropClick,
             closeOnEscape,
@@ -604,13 +688,11 @@
             'aria-label': 'Interactive Demo Drawer'
           },
             h('div', { className: 'drawer-inner' },
-              h('h2', null, `Edge: ${position.toUpperCase()} · Live Size: ${liveSize}px`),
-              h('p', null,
-                draggable
-                  ? (dragHandle
-                    ? 'Drag the handle pill to resize across snap points, or swipe past dismissThreshold (25%) to close.'
-                    : 'dragHandle is hidden — drag directly on non-interactive panel areas, or use the snapTo() buttons below!')
-                  : 'Dragging is disabled. Use snapTo(), backdrop click, or Escape to control the drawer.'
+              h('div', { className: 'drawer-header-box' },
+                h('h2', null, `Edge: ${position.toUpperCase()} · ${liveSize}px · ${spring ? 'Spring Physics' : 'CSS Ease'}`),
+                h('p', { style: { marginBottom: 0 } },
+                  'Non-scrollable header: drag here or on the handle pill anytime. Scroll inside the 40-item list below to test nestedScroll handoff!'
+                )
               ),
               h('div', { className: 'drawer-pill-row' },
                 snaps.map((pt, idx) =>
@@ -625,11 +707,28 @@
                   type: 'button',
                   className: 'btn btn-primary',
                   onClick: () => drawerRef.current?.close()
-                }, 'ref.close()')
+                }, `ref.close() (${closeCount}×)`)
+              ),
+              h('div', { className: 'activity-head' },
+                h('span', null, 'Release Notes & Activity Log (40 items)'),
+                h('span', { className: `pill ${listScrollTop <= 0 ? 'ok' : 'accent'}` },
+                  `scrollTop: ${Math.round(listScrollTop)}px · ${listScrollTop <= 0 ? 'Handoff Ready' : 'List Scrolling'}`
+                )
+              ),
+              h('div', {
+                className: 'activity-list',
+                onScroll: (e) => setListScrollTop(e.currentTarget.scrollTop)
+              },
+                RELEASE_ITEMS.map((item) =>
+                  h('div', { key: item.id, className: 'activity-item' },
+                    h('span', null, item.title),
+                    h('span', { className: 'activity-meta' }, `${item.tag} · ${item.ver}`)
+                  )
+                )
               ),
               h('div', { className: 'drawer-note' },
-                h('strong', null, 'Focus Trap & Accessibility: '),
-                'Press Tab / Shift+Tab to cycle inside this dialog, or press Escape to dismiss and restore focus to your trigger button.'
+                h('strong', null, 'Nested Scroll & Focus Trap: '),
+                'When scrollTop > 0 (or dragging up inside the list), the list scrolls natively; pulling down at scrollTop = 0 hands off smoothly to the drawer.'
               )
             )
           )
@@ -646,8 +745,10 @@
       const state = {
         open: false,
         position: 'bottom',
-        verticalRatio: 60,
+        verticalRatio: 65,
         snapKey: 'default',
+        spring: true,
+        nestedScroll: true,
         backdrop: true,
         closeOnBackdropClick: true,
         closeOnEscape: true,
@@ -667,10 +768,12 @@
               <div class="segmented" id="fb-pos"></div>
             </div>
             <div class="control-group">
-              <div class="control-label"><span>verticalRatio</span><span class="control-value" id="fb-ratio-val">60%</span></div>
-              <input id="fb-ratio" type="range" min="25" max="95" step="5" value="60" />
+              <div class="control-label"><span>verticalRatio</span><span class="control-value" id="fb-ratio-val">65%</span></div>
+              <input id="fb-ratio" type="range" min="25" max="95" step="5" value="65" />
             </div>
             <div class="checks">
+              <label class="check-label"><input id="fb-spring" type="checkbox" checked /> spring (physics)</label>
+              <label class="check-label"><input id="fb-nested" type="checkbox" checked /> nestedScroll</label>
               <label class="check-label"><input id="fb-draggable" type="checkbox" checked /> draggable</label>
               <label class="check-label"><input id="fb-handle" type="checkbox" checked /> dragHandle</label>
               <label class="check-label"><input id="fb-backdrop" type="checkbox" checked /> backdrop</label>
@@ -702,12 +805,29 @@
             <div style="width:36px;height:4px;border-radius:9999px;background:#9ca3af;"></div>
           </div>
           <div class="drawer-inner" style="flex:1;overflow:auto;">
-            <h2 id="fb-drawer-title">Drawer</h2>
-            <p>Drag the handle to snap across 0%, 25%, 50%, 75%, 100%, or use the buttons below.</p>
+            <div class="drawer-header-box"><h2 id="fb-drawer-title">Drawer</h2></div>
             <div class="drawer-pill-row" id="fb-snap-btns"></div>
+            <div class="activity-head"><span>Release Notes (40 items)</span><span class="pill ok" id="fb-scroll-badge">scrollTop: 0px</span></div>
+            <div class="activity-list" id="fb-activity-list"></div>
           </div>
         </div>
       `;
+
+      const listEl = document.getElementById('fb-activity-list');
+      RELEASE_ITEMS.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'activity-item';
+        const t = document.createElement('span');
+        t.textContent = item.title;
+        const m = document.createElement('span');
+        m.className = 'activity-meta';
+        m.textContent = `${item.tag} · ${item.ver}`;
+        row.append(t, m);
+        listEl.appendChild(row);
+      });
+      listEl.addEventListener('scroll', () => {
+        document.getElementById('fb-scroll-badge').textContent = `scrollTop: ${Math.round(listEl.scrollTop)}px`;
+      });
 
       const posWrap = document.getElementById('fb-pos');
       ['bottom', 'top', 'left', 'right'].forEach((p) => {
@@ -836,6 +956,8 @@
         document.getElementById('fb-ratio-val').textContent = `${state.verticalRatio}%`;
         updateCode();
       });
+      document.getElementById('fb-spring').addEventListener('change', (e) => { state.spring = e.target.checked; updateCode(); });
+      document.getElementById('fb-nested').addEventListener('change', (e) => { state.nestedScroll = e.target.checked; updateCode(); });
       document.getElementById('fb-draggable').addEventListener('change', (e) => { state.draggable = e.target.checked; updateCode(); });
       document.getElementById('fb-handle').addEventListener('change', (e) => { state.dragHandle = e.target.checked; updateCode(); });
       document.getElementById('fb-backdrop').addEventListener('change', (e) => { state.backdrop = e.target.checked; updateCode(); });

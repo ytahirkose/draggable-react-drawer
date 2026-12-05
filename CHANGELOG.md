@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-06
+
+### Added
+- **Nested Scrollable Content Handoff (`nestedScroll`):** Enabled by default (`true`), walks scrollable ancestors inside the drawer and allows drawer drag only at scroll boundaries (`scrollTop <= 0` for `bottom`, symmetric bounds for `top`, `left`, and `right`) while keeping `.drawer-handle` and non-scrollable headers always draggable.
+- **Velocity-Preserving Spring Physics (`spring`):** Added `spring?: boolean | SpringConfig` (`{ stiffness, damping, mass }`) with a zero-dependency semi-implicit Euler spring solver on `requestAnimationFrame`, preserving release velocity and falling back cleanly on `prefers-reduced-motion: reduce` or environments without `requestAnimationFrame`.
+- **Exports & Demo:** Exported `SpringConfig` from `src/index.ts` and `src/types.ts`, upgraded `demo/index.html` with a 40-item scrollable release notes list and `spring` toggle, and expanded tests and documentation.
+
 ## [2.1.0] - 2026-12-05
 
 ### Added

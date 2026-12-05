@@ -9,10 +9,37 @@ import React, {
   useTransition
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { DrawerPosition, DrawerProps, DrawerRef } from './types';
+import type { DrawerPosition, DrawerProps, DrawerRef, SpringConfig } from './types';
 
 const DEFAULT_SNAP_POINTS = [0, 0.25, 0.5, 0.75, 1];
 const DEFAULT_SSR_VIEWPORT = 800;
+const DEFAULT_SPRING: Required<SpringConfig> = {
+  stiffness: 260,
+  damping: 26,
+  mass: 1
+};
+const MAX_SPRING_VELOCITY = 4000;
+
+interface ResolvedSpringConfig {
+  stiffness: number;
+  damping: number;
+  mass: number;
+}
+
+type GesturePhase = 'idle' | 'pending' | 'dragging' | 'blocked';
+
+interface DragGestureState {
+  phase: GesturePhase;
+  startCoord: number;
+  startSize: number;
+  latestSize: number;
+  startTime: number;
+  lastSampleTime: number;
+  lastSampleSize: number;
+  velocityPxPerMs: number;
+  hasMoved: boolean;
+  scrollableAncestors: HTMLElement[];
+}
 
 function getViewportSize(position: DrawerPosition): number {
   if (typeof window === 'undefined') {
@@ -38,6 +65,20 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function resolveSpringConfig(spring?: boolean | SpringConfig): ResolvedSpringConfig | null {
+  if (!spring) {
+    return null;
+  }
+  if (spring === true) {
+    return DEFAULT_SPRING;
+  }
+  return {
+    stiffness: Number.isFinite(spring.stiffness) ? Math.max(1, spring.stiffness!) : DEFAULT_SPRING.stiffness,
+    damping: Number.isFinite(spring.damping) ? Math.max(0.1, spring.damping!) : DEFAULT_SPRING.damping,
+    mass: Number.isFinite(spring.mass) ? Math.max(0.1, spring.mass!) : DEFAULT_SPRING.mass
+  };
+}
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const selector =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -51,6 +92,82 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
     return false;
   }
   return Boolean(target.closest('button, a, input, textarea, select, [data-no-drag]'));
+}
+
+function isHandleTarget(target: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) {
+    return false;
+  }
+  return Boolean(target.closest('.draggable-react-drawer-handle, .drawer-handle'));
+}
+
+function getAxisOverflow(el: HTMLElement, axis: 'x' | 'y'): string {
+  const computed =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(el)
+      : null;
+
+  if (axis === 'y') {
+    const specific = computed?.overflowY || el.style.overflowY;
+    if (specific) return specific;
+    return computed?.overflow || el.style.overflow;
+  }
+
+  const specific = computed?.overflowX || el.style.overflowX;
+  if (specific) return specific;
+  return computed?.overflow || el.style.overflow;
+}
+
+function getScrollableAncestors(
+  target: EventTarget | null,
+  boundary: HTMLElement | null,
+  axis: 'x' | 'y'
+): HTMLElement[] {
+  if (typeof Element === 'undefined' || !(target instanceof Element) || !boundary) {
+    return [];
+  }
+
+  const ancestors: HTMLElement[] = [];
+  let current: Element | null = target;
+
+  while (current && current !== boundary) {
+    if (current instanceof HTMLElement) {
+      const overflow = getAxisOverflow(current, axis);
+      const isScrollMode = overflow === 'auto' || overflow === 'scroll';
+      if (isScrollMode) {
+        if (axis === 'y' && current.scrollHeight > current.clientHeight) {
+          ancestors.push(current);
+        } else if (axis === 'x' && current.scrollWidth > current.clientWidth) {
+          ancestors.push(current);
+        }
+      }
+    }
+    current = current.parentElement;
+  }
+
+  return ancestors;
+}
+
+function canDragWithScrollableAncestors(
+  position: DrawerPosition,
+  rawDelta: number,
+  ancestors: HTMLElement[]
+): boolean {
+  if (ancestors.length === 0) {
+    return true;
+  }
+
+  if (position === 'bottom') {
+    return rawDelta > 0 && ancestors.every((el) => el.scrollTop <= 0);
+  }
+  if (position === 'top') {
+    return rawDelta < 0 && ancestors.every((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+  }
+  if (position === 'right') {
+    return rawDelta > 0 && ancestors.every((el) => el.scrollLeft <= 0);
+  }
+  // position === 'left'
+  return rawDelta < 0 && ancestors.every((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1);
 }
 
 const Drawer = forwardRef<DrawerRef, DrawerProps>(
@@ -69,6 +186,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       keyboardAware = true,
       position = 'bottom',
       draggable = true,
+      nestedScroll = true,
+      spring = false,
       showHandle = true,
       dragHandle,
       lockScroll = true,
@@ -91,6 +210,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     forwardedRef
   ) => {
     const panelRef = useRef<HTMLDivElement | null>(null);
+    const handleRef = useRef<HTMLDivElement | null>(null);
     const previousActiveElementRef = useRef<HTMLElement | null>(null);
     const wasFocusedOnOpenRef = useRef(false);
 
@@ -106,7 +226,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const [, startTransition] = useTransition();
     const [shouldRender, setShouldRender] = useState(open);
     const shouldRenderRef = useRef(open);
+    const [isTracking, setIsTracking] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
+    const [isSpringAnimating, setIsSpringAnimating] = useState(false);
     const [currentSize, setCurrentSize] = useState<number>(() =>
       open && typeof window !== 'undefined'
         ? Math.round(getViewportSize(position) * clampRatio(verticalRatio))
@@ -115,23 +237,47 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const currentSizeRef = useRef(currentSize);
     currentSizeRef.current = currentSize;
 
-    const dragStateRef = useRef<{
-      active: boolean;
-      startCoord: number;
-      startSize: number;
-      latestSize: number;
-      startTime: number;
-    }>({
-      active: false,
+    const springRafRef = useRef<number | null>(null);
+    const springTargetRef = useRef<number | null>(null);
+    const springOnCompleteRef = useRef<(() => void) | null>(null);
+    const pendingCloseVelocityRef = useRef(0);
+
+    const dragStateRef = useRef<DragGestureState>({
+      phase: 'idle',
       startCoord: 0,
       startSize: 0,
       latestSize: 0,
-      startTime: 0
+      startTime: 0,
+      lastSampleTime: 0,
+      lastSampleSize: 0,
+      velocityPxPerMs: 0,
+      hasMoved: false,
+      scrollableAncestors: []
     });
 
     const isHorizontal = position === 'left' || position === 'right';
     const shouldShowHandle = dragHandle ?? showHandle;
     const effectiveDuration = prefersReducedMotion() ? 0 : Math.max(0, animationDuration);
+    const hasSpring = Boolean(spring);
+    const springStiffness =
+      typeof spring === 'object' && spring !== null ? spring.stiffness : undefined;
+    const springDamping =
+      typeof spring === 'object' && spring !== null ? spring.damping : undefined;
+    const springMass =
+      typeof spring === 'object' && spring !== null ? spring.mass : undefined;
+    const springConfig = useMemo(
+      () =>
+        resolveSpringConfig(
+          hasSpring
+            ? { stiffness: springStiffness, damping: springDamping, mass: springMass }
+            : false
+        ),
+      [hasSpring, springStiffness, springDamping, springMass]
+    );
+    const springConfigRef = useRef(springConfig);
+    springConfigRef.current = springConfig;
+    const effectiveDurationRef = useRef(effectiveDuration);
+    effectiveDurationRef.current = effectiveDuration;
 
     const normalizedSnaps = useMemo(() => {
       const valid = snapPoints
@@ -147,6 +293,122 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       onHeightChangeRef.current?.(clamped);
     }, []);
 
+    const stopSpringAnimation = useCallback(() => {
+      if (springRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(springRafRef.current);
+      }
+      springRafRef.current = null;
+      springTargetRef.current = null;
+      springOnCompleteRef.current = null;
+      setIsSpringAnimating(false);
+    }, []);
+
+    const canAnimateWithSpring = useCallback((): boolean => {
+      return (
+        springConfigRef.current !== null &&
+        !prefersReducedMotion() &&
+        typeof requestAnimationFrame === 'function'
+      );
+    }, []);
+
+    const startSpringAnimation = useCallback(
+      (targetSize: number, initialVelocityPxPerSec = 0, onComplete?: () => void) => {
+        const clampedTarget = Math.max(0, Math.round(targetSize));
+        const activeSpring = springConfigRef.current;
+
+        if (!activeSpring || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+          stopSpringAnimation();
+          updateSize(clampedTarget);
+          onComplete?.();
+          return;
+        }
+
+        if (springRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(springRafRef.current);
+          springRafRef.current = null;
+        }
+
+        let positionPx = currentSizeRef.current;
+        let velocityPx = Number.isFinite(initialVelocityPxPerSec)
+          ? Math.max(-MAX_SPRING_VELOCITY, Math.min(MAX_SPRING_VELOCITY, initialVelocityPxPerSec))
+          : 0;
+
+        if (clampedTarget === 0 && positionPx === 0 && velocityPx <= 0) {
+          velocityPx = 0;
+        }
+
+        if (Math.abs(positionPx - clampedTarget) < 0.5 && Math.abs(velocityPx) < 5) {
+          springTargetRef.current = null;
+          springOnCompleteRef.current = null;
+          setIsSpringAnimating(false);
+          updateSize(clampedTarget);
+          onComplete?.();
+          return;
+        }
+
+        springTargetRef.current = clampedTarget;
+        springOnCompleteRef.current = onComplete ?? null;
+        setIsSpringAnimating(true);
+
+        let lastTime: number | null = null;
+        let elapsedTotal = 0;
+
+        const step = (timestamp: number) => {
+          const now =
+            typeof timestamp === 'number' && Number.isFinite(timestamp)
+              ? timestamp
+              : Date.now();
+          const rawDt = lastTime === null ? 1 / 60 : (now - lastTime) / 1000;
+          lastTime = now;
+          const dt = rawDt > 0 ? Math.min(0.032, rawDt) : 1 / 60;
+          elapsedTotal += dt;
+
+          // Sub-step semi-implicit Euler integration for stability across stiffness values
+          const subSteps = Math.max(1, Math.ceil(dt / 0.008));
+          const subDt = dt / subSteps;
+          for (let i = 0; i < subSteps; i++) {
+            const displacement = positionPx - clampedTarget;
+            const force =
+              -activeSpring.stiffness * displacement - activeSpring.damping * velocityPx;
+            const accel = force / activeSpring.mass;
+            velocityPx += accel * subDt;
+            positionPx += velocityPx * subDt;
+            if (positionPx <= 0) {
+              positionPx = 0;
+              if (velocityPx < 0) velocityPx = 0;
+            }
+          }
+
+          const settled =
+            (Math.abs(positionPx - clampedTarget) < 0.5 && Math.abs(velocityPx) < 5) ||
+            elapsedTotal >= 5;
+
+          if (settled) {
+            springRafRef.current = null;
+            springTargetRef.current = null;
+            const cb = springOnCompleteRef.current;
+            springOnCompleteRef.current = null;
+            updateSize(clampedTarget);
+            setIsSpringAnimating(false);
+            cb?.();
+            return;
+          }
+
+          updateSize(positionPx);
+          springRafRef.current = requestAnimationFrame(step);
+        };
+
+        springRafRef.current = requestAnimationFrame(step);
+      },
+      [stopSpringAnimation, updateSize]
+    );
+
+    useEffect(() => {
+      return () => {
+        stopSpringAnimation();
+      };
+    }, [stopSpringAnimation]);
+
     const snapTo = useCallback(
       (index: number) => {
         if (index < 0 || index >= normalizedSnaps.length) {
@@ -155,13 +417,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         const snap = normalizedSnaps[index];
         const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
-        updateSize(target);
+        if (canAnimateWithSpring()) {
+          startSpringAnimation(target, 0);
+        } else {
+          updateSize(target);
+        }
         onSnapPointChangeRef.current?.(snap, index);
         if (snap === 0) {
           setOpenRef.current(false);
         }
       },
-      [normalizedSnaps, position, updateSize]
+      [normalizedSnaps, position, canAnimateWithSpring, startSpringAnimation, updateSize]
     );
 
     useImperativeHandle(
@@ -170,14 +436,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         get open() {
           return open;
         },
-        setHeight: updateSize,
+        setHeight: (size: number) => {
+          stopSpringAnimation();
+          updateSize(size);
+        },
         snapTo,
         close: () => setOpenRef.current(false),
         get element() {
           return panelRef.current;
         }
       }),
-      [open, updateSize, snapTo]
+      [open, stopSpringAnimation, updateSize, snapTo]
     );
 
     // Handle open/close lifecycle & exit animation
@@ -185,29 +454,62 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       let rafId: number | undefined;
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
+      const finalizeClose = () => {
+        shouldRenderRef.current = false;
+        setShouldRender(false);
+        onCloseCompleteRef.current?.();
+      };
+
       if (open) {
         shouldRenderRef.current = true;
         setShouldRender(true);
+        pendingCloseVelocityRef.current = 0;
         const target = Math.round(getViewportSize(position) * clampRatio(verticalRatio));
-        rafId = requestAnimationFrame(() => {
+        const applyOpenTarget = () => {
           startTransition(() => {
-            updateSize(target);
+            if (canAnimateWithSpring()) {
+              startSpringAnimation(target, 0);
+            } else {
+              updateSize(target);
+            }
           });
-        });
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(applyOpenTarget);
+        } else {
+          applyOpenTarget();
+        }
       } else if (shouldRenderRef.current) {
-        updateSize(0);
-        closeTimer = setTimeout(() => {
-          shouldRenderRef.current = false;
-          setShouldRender(false);
-          onCloseCompleteRef.current?.();
-        }, effectiveDuration);
+        if (canAnimateWithSpring()) {
+          if (springRafRef.current !== null && springTargetRef.current === 0) {
+            springOnCompleteRef.current = finalizeClose;
+          } else {
+            const releaseVelocity = pendingCloseVelocityRef.current;
+            pendingCloseVelocityRef.current = 0;
+            startSpringAnimation(0, releaseVelocity, finalizeClose);
+          }
+        } else {
+          stopSpringAnimation();
+          updateSize(0);
+          closeTimer = setTimeout(finalizeClose, effectiveDurationRef.current);
+        }
       }
 
       return () => {
-        if (rafId !== undefined) cancelAnimationFrame(rafId);
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
         if (closeTimer !== undefined) clearTimeout(closeTimer);
       };
-    }, [open, verticalRatio, position, effectiveDuration, updateSize]);
+    }, [
+      open,
+      verticalRatio,
+      position,
+      canAnimateWithSpring,
+      startSpringAnimation,
+      stopSpringAnimation,
+      updateSize
+    ]);
 
     // Body scroll lock
     useEffect(() => {
@@ -282,7 +584,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       const handleResize = () => {
-        if (!dragStateRef.current.active) {
+        if (dragStateRef.current.phase !== 'dragging') {
           updateSize(Math.round(getViewportSize(position) * clampRatio(verticalRatio)));
         }
       };
@@ -296,20 +598,43 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     }, [keyboardAware, open, position, verticalRatio, updateSize]);
 
     const finishDrag = useCallback(() => {
-      if (!dragStateRef.current.active) return;
-      const finalSize = dragStateRef.current.latestSize;
-      dragStateRef.current.active = false;
+      const state = dragStateRef.current;
+      if (state.phase === 'idle') return;
+
+      const wasDragging = state.phase === 'dragging';
+      const hasMoved = state.hasMoved;
+      const finalSize = state.latestSize;
+      const now = Date.now();
+      const elapsed = Math.max(1, now - state.startTime);
+      const staleMs = now - state.lastSampleTime;
+      const avgVelocity = (finalSize - state.startSize) / elapsed;
+      const releaseVelocityPxPerMs = staleMs > 120 ? 0 : (state.velocityPxPerMs || avgVelocity);
+
+      state.phase = 'idle';
+      state.scrollableAncestors = [];
+      setIsTracking(false);
       setIsDragging(false);
 
+      if (!wasDragging || !hasMoved) {
+        return;
+      }
+
       const viewport = getViewportSize(position);
-      const elapsed = Math.max(1, Date.now() - dragStateRef.current.startTime);
-      const velocity = (finalSize - dragStateRef.current.startSize) / elapsed; // px/ms
       const ratio = viewport > 0 ? finalSize / viewport : 0;
+      const releaseVelocityPxPerSec = Math.max(
+        -MAX_SPRING_VELOCITY,
+        Math.min(MAX_SPRING_VELOCITY, releaseVelocityPxPerMs * 1000)
+      );
 
       const hasZeroSnap = normalizedSnaps[0] === 0;
-      if (hasZeroSnap && (ratio <= dismissThreshold || velocity < -0.5)) {
-        updateSize(0);
+      if (hasZeroSnap && (ratio <= dismissThreshold || releaseVelocityPxPerMs < -0.5)) {
         onSnapPointChangeRef.current?.(0, 0);
+        if (canAnimateWithSpring()) {
+          pendingCloseVelocityRef.current = releaseVelocityPxPerSec;
+          startSpringAnimation(0, releaseVelocityPxPerSec);
+        } else {
+          updateSize(0);
+        }
         setOpenRef.current(false);
         return;
       }
@@ -327,48 +652,112 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       const idx = normalizedSnaps.indexOf(closest);
-      updateSize(Math.round(viewport * closest));
+      const targetSize = Math.round(viewport * closest);
+      if (canAnimateWithSpring()) {
+        startSpringAnimation(targetSize, releaseVelocityPxPerSec);
+      } else {
+        updateSize(targetSize);
+      }
       onSnapPointChangeRef.current?.(closest, idx);
-    }, [position, normalizedSnaps, dismissThreshold, updateSize]);
+    }, [
+      position,
+      normalizedSnaps,
+      dismissThreshold,
+      canAnimateWithSpring,
+      startSpringAnimation,
+      updateSize
+    ]);
 
-    const startDrag = useCallback(
-      (clientX: number, clientY: number) => {
+    const beginGesture = useCallback(
+      (clientX: number, clientY: number, target: EventTarget | null, fromHandle: boolean) => {
         if (!draggable) return;
+        stopSpringAnimation();
+
         const coord = isHorizontal ? clientX : clientY;
         const initialSize = currentSizeRef.current;
+        const now = Date.now();
+        const ancestors =
+          !fromHandle && nestedScroll
+            ? getScrollableAncestors(target, panelRef.current, isHorizontal ? 'x' : 'y')
+            : [];
+
+        const immediateDrag = fromHandle || !nestedScroll || ancestors.length === 0;
+
         dragStateRef.current = {
-          active: true,
+          phase: immediateDrag ? 'dragging' : 'pending',
           startCoord: coord,
           startSize: initialSize,
           latestSize: initialSize,
-          startTime: Date.now()
+          startTime: now,
+          lastSampleTime: now,
+          lastSampleSize: initialSize,
+          velocityPxPerMs: 0,
+          hasMoved: false,
+          scrollableAncestors: ancestors
         };
-        setIsDragging(true);
+
+        setIsTracking(true);
+        if (immediateDrag) {
+          setIsDragging(true);
+        }
       },
-      [draggable, isHorizontal]
+      [draggable, isHorizontal, nestedScroll, stopSpringAnimation]
     );
 
     const moveDrag = useCallback(
-      (clientX: number, clientY: number) => {
-        if (!dragStateRef.current.active) return;
+      (clientX: number, clientY: number, nativeEvent?: TouchEvent) => {
+        const state = dragStateRef.current;
+        if (state.phase === 'idle' || state.phase === 'blocked') {
+          return;
+        }
+
+        const coord = isHorizontal ? clientX : clientY;
+        const rawDelta = coord - state.startCoord;
+
+        if (state.phase === 'pending') {
+          if (rawDelta === 0) {
+            return;
+          }
+          if (!canDragWithScrollableAncestors(position, rawDelta, state.scrollableAncestors)) {
+            state.phase = 'blocked';
+            return;
+          }
+          state.phase = 'dragging';
+          setIsDragging(true);
+        }
+
+        if (nativeEvent && nativeEvent.cancelable) {
+          nativeEvent.preventDefault();
+        }
+
         const viewport = getViewportSize(position);
         const maxSnap = normalizedSnaps[normalizedSnaps.length - 1] ?? 1;
         const maxSize = Math.round(viewport * maxSnap);
 
-        const coord = isHorizontal ? clientX : clientY;
-        const rawDelta = coord - dragStateRef.current.startCoord;
         // bottom/right grow toward negative delta; top/left grow toward positive delta
         const signedDelta = position === 'bottom' || position === 'right' ? -rawDelta : rawDelta;
-        const nextSize = Math.min(maxSize, Math.max(0, dragStateRef.current.startSize + signedDelta));
-        dragStateRef.current.latestSize = nextSize;
+        const nextSize = Math.min(maxSize, Math.max(0, state.startSize + signedDelta));
+
+        const now = Date.now();
+        const dt = Math.max(1, now - state.lastSampleTime);
+        const instantVelocity = (nextSize - state.lastSampleSize) / dt;
+        state.velocityPxPerMs =
+          state.lastSampleTime === state.startTime
+            ? instantVelocity
+            : 0.7 * instantVelocity + 0.3 * state.velocityPxPerMs;
+        state.lastSampleTime = now;
+        state.lastSampleSize = nextSize;
+        state.hasMoved = state.hasMoved || rawDelta !== 0;
+        state.latestSize = nextSize;
+
         updateSize(nextSize);
       },
       [position, isHorizontal, normalizedSnaps, updateSize]
     );
 
-    // Attach document-level move/end listeners once per drag gesture
+    // Attach document-level move/end listeners once per gesture
     useEffect(() => {
-      if (!isDragging || typeof window === 'undefined') {
+      if (!isTracking || typeof window === 'undefined') {
         return;
       }
 
@@ -376,7 +765,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const onMouseMove = (e: MouseEvent) => moveDrag(e.clientX, e.clientY);
       const onTouchMove = (e: TouchEvent) => {
         if (e.touches[0]) {
-          moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+          moveDrag(e.touches[0].clientX, e.touches[0].clientY, e);
         }
       };
       const onEnd = () => finishDrag();
@@ -386,7 +775,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       window.addEventListener('pointercancel', onEnd);
       window.addEventListener('mousemove', onMouseMove);
       window.addEventListener('mouseup', onEnd);
-      window.addEventListener('touchmove', onTouchMove, { passive: true });
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
       window.addEventListener('touchend', onEnd);
 
       return () => {
@@ -398,7 +787,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         window.removeEventListener('touchmove', onTouchMove);
         window.removeEventListener('touchend', onEnd);
       };
-    }, [isDragging, moveDrag, finishDrag]);
+    }, [isTracking, moveDrag, finishDrag]);
 
     const handleBackdropClick = useCallback(() => {
       if (!backdrop) return;
@@ -443,13 +832,14 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const handleFirst = position === 'bottom' || position === 'right';
     const handleElement = shouldShowHandle ? (
       <div
+        ref={handleRef}
         data-testid="drawer-handle"
         className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
         onMouseDown={(e) => {
-          if (e.button === 0) startDrag(e.clientX, e.clientY);
+          if (e.button === 0) beginGesture(e.clientX, e.clientY, e.target, true);
         }}
         onTouchStart={(e) => {
-          if (e.touches[0]) startDrag(e.touches[0].clientX, e.touches[0].clientY);
+          if (e.touches[0]) beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, true);
         }}
         style={{
           display: 'flex',
@@ -473,6 +863,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         />
       </div>
     ) : null;
+
+    const disablePanelCssTransition = isDragging || isSpringAnimating;
 
     const content = (
       <>
@@ -502,20 +894,32 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           aria-describedby={ariaDescribedBy}
           tabIndex={-1}
           onMouseDown={
-            !shouldShowHandle && draggable
+            draggable
               ? (e) => {
-                  if (e.button === 0 && !isInteractiveTarget(e.target)) {
-                    startDrag(e.clientX, e.clientY);
+                  if (e.button !== 0) return;
+                  if (handleRef.current && e.target instanceof Node && handleRef.current.contains(e.target)) {
+                    return;
                   }
+                  const customHandle = isHandleTarget(e.target);
+                  if (!customHandle && isInteractiveTarget(e.target)) {
+                    return;
+                  }
+                  beginGesture(e.clientX, e.clientY, e.target, customHandle);
                 }
               : undefined
           }
           onTouchStart={
-            !shouldShowHandle && draggable
+            draggable
               ? (e) => {
-                  if (e.touches[0] && !isInteractiveTarget(e.target)) {
-                    startDrag(e.touches[0].clientX, e.touches[0].clientY);
+                  if (!e.touches[0]) return;
+                  if (handleRef.current && e.target instanceof Node && handleRef.current.contains(e.target)) {
+                    return;
                   }
+                  const customHandle = isHandleTarget(e.target);
+                  if (!customHandle && isInteractiveTarget(e.target)) {
+                    return;
+                  }
+                  beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, customHandle);
                 }
               : undefined
           }
@@ -530,7 +934,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             flexDirection: isHorizontal ? 'row' : 'column',
             overflow: 'hidden',
             outline: 'none',
-            transition: isDragging
+            transition: disablePanelCssTransition
               ? 'none'
               : `${isHorizontal ? 'width' : 'height'} ${effectiveDuration}ms ease-in-out`,
             ...sizeDimensionStyle,

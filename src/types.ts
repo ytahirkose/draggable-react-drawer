@@ -3,6 +3,15 @@ import type { CSSProperties, ReactNode } from 'react';
 export type DrawerPosition = 'bottom' | 'top' | 'left' | 'right';
 export type SnapPoint = number;
 
+export interface SpringConfig {
+  /** Spring stiffness constant (default: 260) */
+  stiffness?: number;
+  /** Spring damping coefficient (default: 26) */
+  damping?: number;
+  /** Simulated mass (default: 1) */
+  mass?: number;
+}
+
 export interface DrawerProps {
   /** Content rendered inside the drawer */
   children: ReactNode;
@@ -30,6 +39,10 @@ export interface DrawerProps {
   position?: DrawerPosition;
   /** Enable pointer/touch drag resizing and swipe-to-dismiss (default: true) */
   draggable?: boolean;
+  /** Hand off nested scrollable content before initiating drawer drag at scroll boundaries (default: true) */
+  nestedScroll?: boolean;
+  /** Enable velocity-preserving spring physics animation on snap/open/close settle (default: false) */
+  spring?: boolean | SpringConfig;
   /** Render a drag handle indicator (default: true) */
   showHandle?: boolean;
   /** Ergonomic alias for `showHandle`; overrides `showHandle` when provided */

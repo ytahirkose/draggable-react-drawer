@@ -6,17 +6,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-3178c6)](https://www.typescriptlang.org/)
 
-Zero-dependency, accessible draggable drawer and bottom sheet component (~3.1 KB gzipped) for React 18 & React 19 with multi-edge positioning, snap points, focus trapping, and SSR support.
+Zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with nested scroll handoff, velocity-preserving spring physics, multi-edge positioning, snap points, focus trapping, and SSR support.
 
 **[Live Demo →](https://ytahirkose.github.io/draggable-react-drawer/)** · **[Full Guide →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)**
 
 ## Features
 
-- **Zero runtime dependencies** — Native pointer/touch/mouse drag physics & velocity swipe-to-dismiss
-- **Multi-position** — Slides smoothly from `bottom`, `top`, `left`, or `right`
-- **Imperative ref API** — `snapTo(index)`, `setHeight(px)`, `close()`, and `element`
-- **Accessible by default** — `role="dialog"`, focus trap, focus restoration, `Escape` dismiss, reduced motion
-- **React 18/19 & SSR ready** — `visualViewport` keyboard awareness, `"use client"` banner, portal `container`
+- **Nested scroll handoff** — Scrollable lists scroll cleanly until reaching their edge (`scrollTop <= 0`, symmetric for all edges)
+- **Spring physics animation** — Optional `spring` (`stiffness`, `damping`, `mass`) preserves release velocity on `requestAnimationFrame`
+- **Multi-position & ref API** — `bottom`, `top`, `left`, `right` plus `snapTo(index)`, `setHeight(px)`, `close()`
+- **Accessible by default** — `role="dialog"`, focus trap & restoration, `Escape` dismiss, reduced-motion fallback
+- **Zero runtime dependencies** — React 18/19 & SSR safe with `"use client"` banner and portal `container`
 
 ## Install
 
@@ -40,11 +40,12 @@ export function App() {
         open={open}
         setOpen={setOpen}
         position="bottom"
-        verticalRatio={60}
-        snapPoints={[0, 0.25, 0.6, 1]}
-        aria-label="Filter Panel"
+        verticalRatio={65}
+        snapPoints={[0, 0.25, 0.65, 1]}
+        spring={{ stiffness: 260, damping: 24, mass: 1 }}
+        aria-label="Activity Drawer"
       >
-        <div style={{ padding: 20 }}>Drag the pill handle or press Escape to close.</div>
+        <div style={{ maxHeight: 280, overflowY: 'auto' }}>{/* Scrollable list */}</div>
       </Drawer>
     </>
   );
@@ -59,14 +60,14 @@ export function App() {
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) |
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions for drag snapping |
+| `nestedScroll` | `boolean` | `true` | Hand off nested scrollable content at edges |
+| `spring` | `boolean \| SpringConfig` | `false` | Velocity-preserving spring settle (`rAF`) |
 | `draggable` | `boolean` | `true` | Enable drag resize & swipe-to-dismiss |
 | `dragHandle` / `showHandle` | `boolean` | `true` | Toggle built-in pill handle |
-| `backdrop` | `boolean` | `true` | Render modal backdrop overlay |
-| `closeOnEscape` | `boolean` | `true` | Close on `Escape` key |
-| `onHeightChange` | `(size: number) => void` | — | Size change callback (`px`) |
-| `onSnapPointChange` | `(snap: number, idx: number) => void` | — | Snap settle callback |
+| `backdrop` / `closeOnEscape` | `boolean` | `true` | Modal backdrop & `Escape` dismiss |
+| `onHeightChange` / `onSnapPointChange` | callbacks | — | Live size (`px`) & snap settle callbacks |
 
-See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the full 27-prop table, `DrawerRef` imperative controls, portal usage, and accessibility details.
+See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the full prop table, `SpringConfig`, nested scroll boundaries, `DrawerRef`, and accessibility details.
 
 ## Links
 
