@@ -155,6 +155,83 @@ describe('Drawer Component', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('restores document.body.style.overflow cleanly across rapid open -> close -> open -> close cycling', () => {
+    document.body.style.overflow = 'auto';
+
+    const { rerender, unmount } = render(
+      <Drawer {...defaultProps} open={true} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+
+    // Rapidly close and re-open before exit animation finishes
+    rerender(
+      <Drawer {...defaultProps} open={false} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(document.body.style.overflow).toBe('hidden');
+
+    rerender(
+      <Drawer {...defaultProps} open={true} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    act(() => {
+      jest.advanceTimersByTime(50);
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    // Close again and let exit transition finish completely
+    rerender(
+      <Drawer {...defaultProps} open={false} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    act(() => {
+      jest.advanceTimersByTime(150);
+    });
+    expect(document.body.style.overflow).toBe('hidden');
+
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('auto');
+
+    // Second cycle starting from empty overflow, unmounted mid-close
+    document.body.style.overflow = '';
+    rerender(
+      <Drawer {...defaultProps} open={true} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+
+    rerender(
+      <Drawer {...defaultProps} open={false} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    rerender(
+      <Drawer {...defaultProps} open={true} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    rerender(
+      <Drawer {...defaultProps} open={false} lockScroll={true} animationDuration={300}>
+        <div>Cycle Content</div>
+      </Drawer>
+    );
+    unmount();
+    expect(document.body.style.overflow).toBe('');
+  });
+
   it('exposes imperative ref methods (snapTo, setHeight, close)', () => {
     const ref = React.createRef<DrawerRef>();
     const setOpen = jest.fn();
@@ -559,6 +636,131 @@ describe('Drawer Component', () => {
       fireEvent.mouseUp(window);
       expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
     });
+
+    it('handles horizontal nested scroll container handoff for right and left drawers across mid-scroll and edge boundaries', () => {
+      const setOpen = jest.fn();
+      const onHeightChange = jest.fn();
+      const onSnapPointChange = jest.fn();
+
+      const { rerender } = render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="right"
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onHeightChange={onHeightChange}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="outer-x" style={{ overflowX: 'auto' }}>
+            <div data-testid="inner-x" style={{ overflowX: 'auto' }}>
+              <div data-testid="vertical-only" style={{ overflowY: 'auto' }}>
+                <span data-testid="x-cell">Horizontal Item</span>
+              </div>
+            </div>
+          </div>
+        </Drawer>
+      );
+
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      onHeightChange.mockClear();
+
+      const outerX = screen.getByTestId('outer-x');
+      const innerX = screen.getByTestId('inner-x');
+      const verticalOnly = screen.getByTestId('vertical-only');
+      const cell = screen.getByTestId('x-cell');
+
+      setupScrollMetrics(outerX, { scrollWidth: 800, clientWidth: 300, scrollLeft: 60 });
+      setupScrollMetrics(innerX, { scrollWidth: 600, clientWidth: 200, scrollLeft: 40 });
+      setupScrollMetrics(verticalOnly, { scrollHeight: 900, clientHeight: 200, scrollTop: 150, scrollWidth: 200, clientWidth: 200 });
+
+      // 1) position="right": mid-scroll blocks right drag
+      fireEvent.mouseDown(cell, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 820 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // 2) Inner at edge (0) while outer still scrolled (60) -> still blocked
+      innerX.scrollLeft = 0;
+      fireEvent.mouseDown(cell, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 820 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // 3) Both horizontal containers at left edge (0), but dragging LEFT (rawDelta < 0) scrolls into list -> blocked
+      outerX.scrollLeft = 0;
+      fireEvent.mouseDown(cell, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 380 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // 4) Both horizontal containers at left edge (0) and dragging RIGHT (rawDelta > 0) -> hands off to drawer drag
+      // Vertical-only ancestor with scrollTop=150 does not block horizontal axis
+      fireEvent.mouseDown(cell, { button: 0, clientX: 600 });
+      fireEvent.mouseMove(window, { clientX: 920 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).toHaveBeenCalled();
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+
+      // 5) position="left": symmetric horizontal edge check with subpixel -1 tolerance
+      setOpen.mockClear();
+      onHeightChange.mockClear();
+      onSnapPointChange.mockClear();
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          position="left"
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onHeightChange={onHeightChange}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div data-testid="left-x" style={{ overflowX: 'auto' }}>
+            <span data-testid="left-x-cell">Left Horizontal Item</span>
+          </div>
+        </Drawer>
+      );
+
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      onHeightChange.mockClear();
+
+      const leftX = screen.getByTestId('left-x');
+      const leftCell = screen.getByTestId('left-x-cell');
+      setupScrollMetrics(leftX, { scrollWidth: 900, clientWidth: 300, scrollLeft: 120 });
+
+      // Mid-scroll blocks dragging left
+      fireEvent.mouseDown(leftCell, { button: 0, clientX: 400 });
+      fireEvent.mouseMove(window, { clientX: 120 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // At right edge within -1px tolerance (599 + 300 >= 899):
+      // Dragging RIGHT (rawDelta > 0) scrolls back into list -> blocked
+      leftX.scrollLeft = 599;
+      fireEvent.mouseDown(leftCell, { button: 0, clientX: 400 });
+      fireEvent.mouseMove(window, { clientX: 620 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // Dragging LEFT (rawDelta < 0) at right edge hands off cleanly and dismisses
+      fireEvent.mouseDown(leftCell, { button: 0, clientX: 400 });
+      fireEvent.mouseMove(window, { clientX: 80 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).toHaveBeenCalled();
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+    });
   });
 
   describe('spring physics animation', () => {
@@ -719,6 +921,150 @@ describe('Drawer Component', () => {
         expect(ref.current?.element).toHaveStyle('height: 800px');
       } finally {
         globalThis.requestAnimationFrame = origRaf;
+      }
+    });
+
+    it('settles custom SpringConfig { stiffness: 320, damping: 28, mass: 1 } and leaves zero lingering rAF callbacks after close and unmount', () => {
+      const origRaf = globalThis.requestAnimationFrame;
+      const origCancel = globalThis.cancelAnimationFrame;
+      const pendingRafs = new Set<number>();
+
+      const rafSpy = jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+        const id = origRaf((ts) => {
+          pendingRafs.delete(id);
+          cb(ts);
+        });
+        pendingRafs.add(id);
+        return id;
+      });
+      const cancelSpy = jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+        pendingRafs.delete(id);
+        origCancel(id);
+      });
+
+      try {
+        const setOpen = jest.fn();
+        const onHeightChange = jest.fn();
+        const onCloseComplete = jest.fn();
+        const springConfig = { stiffness: 320, damping: 28, mass: 1 };
+
+        const { rerender, unmount } = render(
+          <Drawer
+            open={true}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+            spring={springConfig}
+            onHeightChange={onHeightChange}
+            onCloseComplete={onCloseComplete}
+          >
+            <div>Custom Spring Content</div>
+          </Drawer>
+        );
+
+        // Settle initial open spring to 50% (400px)
+        act(() => {
+          jest.advanceTimersByTime(1500);
+        });
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 400px');
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: height 300ms ease-in-out');
+        expect(pendingRafs.size).toBe(0);
+
+        // Drag and release toward 75% (600px) and verify spring settle
+        onHeightChange.mockClear();
+        const handle = screen.getByTestId('drawer-handle');
+        fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+        fireEvent.mouseMove(window, { clientY: 220 });
+        fireEvent.mouseUp(window);
+
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: none');
+        expect(pendingRafs.size).toBe(1);
+
+        act(() => {
+          jest.advanceTimersByTime(1500);
+        });
+        expect(onHeightChange.mock.calls.length).toBeGreaterThan(3);
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 600px');
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: height 300ms ease-in-out');
+        expect(pendingRafs.size).toBe(0);
+
+        // Close via open={false} and verify zero lingering rAF callbacks after close completes
+        rerender(
+          <Drawer
+            open={false}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+            spring={springConfig}
+            onHeightChange={onHeightChange}
+            onCloseComplete={onCloseComplete}
+          >
+            <div>Custom Spring Content</div>
+          </Drawer>
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(1500);
+        });
+        expect(onCloseComplete).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(pendingRafs.size).toBe(0);
+
+        rafSpy.mockClear();
+        onHeightChange.mockClear();
+        act(() => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(rafSpy).not.toHaveBeenCalled();
+        expect(onHeightChange).not.toHaveBeenCalled();
+        expect(pendingRafs.size).toBe(0);
+
+        // Verify zero lingering rAF callbacks when unmounted mid-spring
+        const ref = React.createRef<DrawerRef>();
+        const secondMount = render(
+          <Drawer
+            ref={ref}
+            open={true}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.5, 1]}
+            spring={springConfig}
+            onHeightChange={onHeightChange}
+          >
+            <div>Mid-Spring Unmount</div>
+          </Drawer>
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(1500);
+        });
+        act(() => {
+          ref.current?.snapTo(2); // starts spring toward 800px
+        });
+        act(() => {
+          jest.runOnlyPendingTimers(); // execute one frame so spring loop is mid-flight
+        });
+        expect(pendingRafs.size).toBe(1);
+
+        rafSpy.mockClear();
+        cancelSpy.mockClear();
+        onHeightChange.mockClear();
+
+        secondMount.unmount();
+        unmount();
+
+        expect(cancelSpy).toHaveBeenCalled();
+        expect(pendingRafs.size).toBe(0);
+
+        act(() => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(rafSpy).not.toHaveBeenCalled();
+        expect(onHeightChange).not.toHaveBeenCalled();
+        expect(pendingRafs.size).toBe(0);
+      } finally {
+        rafSpy.mockRestore();
+        cancelSpy.mockRestore();
       }
     });
   });
