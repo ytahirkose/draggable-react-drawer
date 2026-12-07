@@ -23,9 +23,15 @@ export interface DrawerProps {
   verticalRatio?: number;
   /** Snap points as fractions of viewport size (0 to 1) */
   snapPoints?: number[];
+  /** Controlled snap point fraction (0 to 1) matching `snapPoints` */
+  activeSnapPoint?: number | null;
+  /** Uncontrolled initial snap point fraction (0 to 1); takes precedence over `verticalRatio` */
+  defaultSnapPoint?: number;
+  /** Render as modal dialog with backdrop, scroll lock, focus trap, and `aria-modal` (default: true) */
+  modal?: boolean;
   /** Open/close animation duration in milliseconds (default: 300) */
   animationDuration?: number;
-  /** Show backdrop overlay (default: true) */
+  /** Show backdrop overlay (defaults to `modal`, which is `true`) */
   backdrop?: boolean;
   /** Custom backdrop click handler */
   onBackdropClick?: () => void;
@@ -47,7 +53,7 @@ export interface DrawerProps {
   showHandle?: boolean;
   /** Ergonomic alias for `showHandle`; overrides `showHandle` when provided */
   dragHandle?: boolean;
-  /** Lock document.body scroll while drawer is open (default: true) */
+  /** Lock document.body scroll while drawer is open (defaults to `modal`, which is `true`) */
   lockScroll?: boolean;
   /** Fraction of viewport size below which dragging dismisses the drawer (default: 0.25) */
   dismissThreshold?: number;

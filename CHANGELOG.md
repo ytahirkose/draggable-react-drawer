@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-07
+
+### Added
+- **Controlled & Uncontrolled Snap Point Props:** Added `activeSnapPoint?: number | null` for controlled snap point transitions and `defaultSnapPoint?: number` (takes precedence over `verticalRatio` when provided).
+- **Non-Modal Drawer Mode (`modal`):** Added `modal?: boolean` (default `true`). When `false`, omits `aria-modal`, skips focus stealing and Tab focus trapping, and defaults `backdrop` and `lockScroll` to `false` (unless explicitly overridden), while still honoring `closeOnEscape`.
+
+### Fixed
+- **Move Channel Velocity Locking:** Locked onto the first active move channel (`pointer` / `mouse` / `touch`) per gesture so browsers firing both `pointermove` and `mousemove` do not double-sample `0` instantaneous velocity on swipe release.
+- **`keyboardAware` Snap Ratio Preservation:** Tracked the active snap ratio across `snapTo`, drag settle, `activeSnapPoint`, and `open` so viewport / virtual-keyboard resizes preserve the current snap point instead of resetting to `verticalRatio`.
+- **Ref-Counted Body Scroll Lock:** Added module-level `scrollLockCount` and `savedBodyOverflow` tracking so overlapping/nested drawers never prematurely restore `document.body.style.overflow`.
+- **Reactive `prefers-reduced-motion`:** Subscribed to `window.matchMedia('(prefers-reduced-motion: reduce)')` `'change'` events with cleanup and SSR safety.
+
 ## [2.2.0] - 2026-12-06
 
 ### Added

@@ -1068,4 +1068,296 @@ describe('Drawer Component', () => {
       }
     });
   });
+
+  describe('v2.3 bug fixes and features', () => {
+    it('locks onto the first active move channel so duplicate pointermove + mousemove do not zero out release velocity', () => {
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+
+      render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={75}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          dismissThreshold={0.25}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Velocity Channel Test</div>
+        </Drawer>
+      );
+
+      const handle = screen.getByTestId('drawer-handle');
+      // Start at 600px (75% of 800px). Swipe fast down by 160px -> 440px (ratio 0.55 > dismissThreshold 0.25).
+      // Only high negative velocity (< -0.5 px/ms) should dismiss!
+      fireEvent.mouseDown(handle, { button: 0, clientY: 200 });
+      act(() => {
+        jest.advanceTimersByTime(10);
+      });
+
+      // Dispatch pointermove first, then duplicate mousemove at same coordinate (browser behavior)
+      act(() => {
+        window.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 0, clientY: 360 }));
+        window.dispatchEvent(new MouseEvent('mousemove', { clientX: 0, clientY: 360 }));
+      });
+      fireEvent.mouseUp(window);
+
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0, 0);
+    });
+
+    it('preserves active snap ratio across keyboardAware viewport resize', () => {
+      const origInnerHeight = window.innerHeight;
+      const setOpen = jest.fn();
+      const ref = React.createRef<DrawerRef>();
+
+      try {
+        Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 800 });
+        render(
+          <Drawer
+            ref={ref}
+            open={true}
+            setOpen={setOpen}
+            verticalRatio={50}
+            snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+            keyboardAware={true}
+          >
+            <div>Keyboard Resize Content</div>
+          </Drawer>
+        );
+
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 400px');
+
+        // Snap to 75% (600px)
+        act(() => {
+          ref.current?.snapTo(3);
+        });
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 600px');
+
+        // Simulate virtual keyboard shrinking viewport to 600px
+        Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 600 });
+        act(() => {
+          window.dispatchEvent(new Event('resize'));
+        });
+
+        // Should preserve 0.75 ratio -> 450px instead of resetting to verticalRatio (0.5 -> 300px)
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 450px');
+      } finally {
+        Object.defineProperty(window, 'innerHeight', {
+          configurable: true,
+          writable: true,
+          value: origInnerHeight
+        });
+      }
+    });
+
+    it('ref-counts body scroll lock across overlapping drawers without premature overflow restore', () => {
+      document.body.style.overflow = 'scroll';
+      const setOpen = jest.fn();
+
+      const first = render(
+        <Drawer open={true} setOpen={setOpen} lockScroll={true} aria-label="First Drawer">
+          <div>First</div>
+        </Drawer>
+      );
+      expect(document.body.style.overflow).toBe('hidden');
+
+      const second = render(
+        <Drawer open={true} setOpen={setOpen} lockScroll={true} aria-label="Second Drawer">
+          <div>Second</div>
+        </Drawer>
+      );
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Closing/unmounting second drawer must keep body overflow locked for first drawer
+      second.unmount();
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Closing/unmounting last locked drawer restores original overflow
+      first.unmount();
+      expect(document.body.style.overflow).toBe('scroll');
+    });
+
+    it('subscribes reactively to prefers-reduced-motion changes and cleans up listener on unmount', () => {
+      const origMatchMedia = window.matchMedia;
+      let matchesState = false;
+      const listeners = new Set<(e: MediaQueryListEvent) => void>();
+
+      const addEventListener = jest.fn((event: string, cb: (e: MediaQueryListEvent) => void) => {
+        if (event === 'change') listeners.add(cb);
+      });
+      const removeEventListener = jest.fn((event: string, cb: (e: MediaQueryListEvent) => void) => {
+        if (event === 'change') listeners.delete(cb);
+      });
+
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockImplementation((query: string) => ({
+          get matches() {
+            return matchesState;
+          },
+          media: query,
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          addEventListener,
+          removeEventListener,
+          dispatchEvent: jest.fn()
+        }))
+      });
+
+      try {
+        const ref = React.createRef<DrawerRef>();
+        const { unmount } = render(
+          <Drawer
+            ref={ref}
+            open={true}
+            setOpen={jest.fn()}
+            animationDuration={300}
+            spring={true}
+            snapPoints={[0, 0.5, 1]}
+          >
+            <div>Reactive Reduced Motion</div>
+          </Drawer>
+        );
+
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: height 300ms ease-in-out');
+        expect(addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+
+        // Toggle reduced-motion on dynamically
+        matchesState = true;
+        act(() => {
+          listeners.forEach((cb) => cb({ matches: true } as MediaQueryListEvent));
+        });
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: height 0ms ease-in-out');
+
+        // snapTo settles immediately without spring rAF while reduced-motion is active
+        act(() => {
+          ref.current?.snapTo(2);
+        });
+        expect(screen.getByRole('dialog')).toHaveStyle('height: 800px');
+
+        // Toggle reduced-motion off dynamically
+        matchesState = false;
+        act(() => {
+          listeners.forEach((cb) => cb({ matches: false } as MediaQueryListEvent));
+        });
+        expect(screen.getByRole('dialog')).toHaveStyle('transition: height 300ms ease-in-out');
+
+        unmount();
+        expect(removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+        expect(listeners.size).toBe(0);
+      } finally {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          value: origMatchMedia
+        });
+      }
+    });
+
+    it('supports defaultSnapPoint (taking precedence over verticalRatio) and controlled activeSnapPoint', () => {
+      const setOpen = jest.fn();
+      const { rerender } = render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={30}
+          defaultSnapPoint={0.75}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+        >
+          <div>Default Snap Content</div>
+        </Drawer>
+      );
+
+      // defaultSnapPoint 0.75 * 800 = 600px overrides verticalRatio 30 (240px)
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 600px');
+
+      // Controlled activeSnapPoint updates panel size dynamically
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={30}
+          activeSnapPoint={0.25}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+        >
+          <div>Controlled Snap Content</div>
+        </Drawer>
+      );
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 200px');
+
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={30}
+          activeSnapPoint={0.5}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+        >
+          <div>Controlled Snap Content</div>
+        </Drawer>
+      );
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 400px');
+    });
+
+    it('supports non-modal mode (modal={false}) without stealing focus, trapping Tab, locking scroll, or rendering backdrop unless overridden', () => {
+      function NonModalHarness({
+        backdrop,
+        lockScroll
+      }: {
+        backdrop?: boolean;
+        lockScroll?: boolean;
+      }) {
+        const [open, setOpen] = React.useState(false);
+        return (
+          <div>
+            <button data-testid="trigger" onClick={() => setOpen(true)}>
+              Open Non-Modal
+            </button>
+            <Drawer
+              open={open}
+              setOpen={setOpen}
+              modal={false}
+              backdrop={backdrop}
+              lockScroll={lockScroll}
+              aria-label="Non-Modal Drawer"
+            >
+              <button data-testid="inside-first">Inside First</button>
+              <button data-testid="inside-last">Inside Last</button>
+            </Drawer>
+          </div>
+        );
+      }
+
+      const { rerender } = render(<NonModalHarness />);
+      const trigger = screen.getByTestId('trigger');
+      trigger.focus();
+      fireEvent.click(trigger);
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).not.toHaveAttribute('aria-modal');
+      expect(document.querySelector('.draggable-react-drawer-backdrop')).not.toBeInTheDocument();
+      expect(document.body.style.overflow).toBe('');
+      // Focus stays on trigger (no focus steal)
+      expect(document.activeElement).toBe(trigger);
+
+      // Tab is not trapped inside panel
+      const insideLast = screen.getByTestId('inside-last');
+      insideLast.focus();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(insideLast);
+
+      // Escape still dismisses when closeOnEscape is true
+      fireEvent.keyDown(document, { key: 'Escape' });
+      act(() => {
+        jest.advanceTimersByTime(350);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      // Explicit backdrop={true} and lockScroll={true} override modal={false} defaults
+      rerender(<NonModalHarness backdrop={true} lockScroll={true} />);
+      fireEvent.click(screen.getByTestId('trigger'));
+      expect(document.querySelector('.draggable-react-drawer-backdrop')).toBeInTheDocument();
+      expect(document.body.style.overflow).toBe('hidden');
+    });
+  });
 });
