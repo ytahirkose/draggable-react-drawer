@@ -27,9 +27,11 @@ interface ResolvedSpringConfig {
 }
 
 type GesturePhase = 'idle' | 'pending' | 'dragging' | 'blocked';
+type MoveChannel = 'pointer' | 'mouse' | 'touch';
 
 interface DragGestureState {
   phase: GesturePhase;
+  activeMoveChannel: MoveChannel | null;
   startCoord: number;
   startSize: number;
   latestSize: number;
@@ -39,6 +41,31 @@ interface DragGestureState {
   velocityPxPerMs: number;
   hasMoved: boolean;
   scrollableAncestors: HTMLElement[];
+}
+
+let scrollLockCount = 0;
+let savedBodyOverflow: string | null = null;
+
+function acquireBodyScrollLock(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  if (scrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  scrollLockCount += 1;
+}
+
+function releaseBodyScrollLock(): void {
+  if (typeof document === 'undefined' || scrollLockCount === 0) {
+    return;
+  }
+  scrollLockCount -= 1;
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow ?? '';
+    savedBodyOverflow = null;
+  }
 }
 
 function getViewportSize(position: DrawerPosition): number {
@@ -58,11 +85,58 @@ function clampRatio(verticalRatio: number): number {
   return verticalRatio / 100;
 }
 
-function prefersReducedMotion(): boolean {
+function clampFraction(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0, value));
+}
+
+function resolveTargetRatio(
+  activeSnapPoint: number | null | undefined,
+  defaultSnapPoint: number | undefined,
+  verticalRatio: number
+): number {
+  if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
+    return clampFraction(activeSnapPoint);
+  }
+  if (typeof defaultSnapPoint === 'number' && Number.isFinite(defaultSnapPoint)) {
+    return clampFraction(defaultSnapPoint);
+  }
+  return clampRatio(verticalRatio);
+}
+
+function getPrefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
   }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [reducedMotion, setReducedMotion] = useState<boolean>(getPrefersReducedMotion);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReducedMotion(mediaQuery.matches);
+
+    const handleChange = (event: MediaQueryListEvent) => {
+      setReducedMotion(event.matches);
+    };
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    if (typeof mediaQuery.addListener === 'function') {
+      mediaQuery.addListener(handleChange);
+      return () => mediaQuery.removeListener(handleChange);
+    }
+    return undefined;
+  }, []);
+
+  return reducedMotion;
 }
 
 function resolveSpringConfig(spring?: boolean | SpringConfig): ResolvedSpringConfig | null {
@@ -178,8 +252,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       setOpen,
       verticalRatio = 100,
       snapPoints = DEFAULT_SNAP_POINTS,
+      activeSnapPoint,
+      defaultSnapPoint,
+      modal = true,
       animationDuration = 300,
-      backdrop = true,
+      backdrop,
       onBackdropClick,
       closeOnBackdropClick = true,
       closeOnEscape = true,
@@ -190,7 +267,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       spring = false,
       showHandle = true,
       dragHandle,
-      lockScroll = true,
+      lockScroll,
       dismissThreshold = 0.25,
       zIndex = 1000,
       container,
@@ -229,9 +306,19 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const [isTracking, setIsTracking] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
     const [isSpringAnimating, setIsSpringAnimating] = useState(false);
+
+    const activeSnapPointRef = useRef(activeSnapPoint);
+    const defaultSnapPointRef = useRef(defaultSnapPoint);
+    activeSnapPointRef.current = activeSnapPoint;
+    defaultSnapPointRef.current = defaultSnapPoint;
+
+    const initialRatio = resolveTargetRatio(activeSnapPoint, defaultSnapPoint, verticalRatio);
+    const activeRatioRef = useRef<number>(initialRatio);
+    const prevActiveSnapRef = useRef<number | null | undefined>(activeSnapPoint);
+
     const [currentSize, setCurrentSize] = useState<number>(() =>
       open && typeof window !== 'undefined'
-        ? Math.round(getViewportSize(position) * clampRatio(verticalRatio))
+        ? Math.round(getViewportSize(position) * initialRatio)
         : 0
     );
     const currentSizeRef = useRef(currentSize);
@@ -244,6 +331,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const dragStateRef = useRef<DragGestureState>({
       phase: 'idle',
+      activeMoveChannel: null,
       startCoord: 0,
       startSize: 0,
       latestSize: 0,
@@ -257,7 +345,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const isHorizontal = position === 'left' || position === 'right';
     const shouldShowHandle = dragHandle ?? showHandle;
-    const effectiveDuration = prefersReducedMotion() ? 0 : Math.max(0, animationDuration);
+    const effectiveBackdrop = backdrop ?? modal;
+    const effectiveLockScroll = lockScroll ?? modal;
+    const reducedMotion = usePrefersReducedMotion();
+    const reducedMotionRef = useRef(reducedMotion);
+    reducedMotionRef.current = reducedMotion;
+    const effectiveDuration = reducedMotion ? 0 : Math.max(0, animationDuration);
     const hasSpring = Boolean(spring);
     const springStiffness =
       typeof spring === 'object' && spring !== null ? spring.stiffness : undefined;
@@ -306,7 +399,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const canAnimateWithSpring = useCallback((): boolean => {
       return (
         springConfigRef.current !== null &&
-        !prefersReducedMotion() &&
+        !reducedMotionRef.current &&
         typeof requestAnimationFrame === 'function'
       );
     }, []);
@@ -316,7 +409,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         const clampedTarget = Math.max(0, Math.round(targetSize));
         const activeSpring = springConfigRef.current;
 
-        if (!activeSpring || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+        if (!activeSpring || reducedMotionRef.current || typeof requestAnimationFrame !== 'function') {
           stopSpringAnimation();
           updateSize(clampedTarget);
           onComplete?.();
@@ -415,6 +508,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
         const snap = normalizedSnaps[index];
+        activeRatioRef.current = snap;
         const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
         if (canAnimateWithSpring()) {
@@ -438,6 +532,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         },
         setHeight: (size: number) => {
           stopSpringAnimation();
+          const viewport = getViewportSize(position);
+          if (viewport > 0) {
+            activeRatioRef.current = clampFraction(size / viewport);
+          }
           updateSize(size);
         },
         snapTo,
@@ -446,7 +544,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return panelRef.current;
         }
       }),
-      [open, stopSpringAnimation, updateSize, snapTo]
+      [open, position, stopSpringAnimation, updateSize, snapTo]
     );
 
     // Handle open/close lifecycle & exit animation
@@ -464,7 +562,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         shouldRenderRef.current = true;
         setShouldRender(true);
         pendingCloseVelocityRef.current = 0;
-        const target = Math.round(getViewportSize(position) * clampRatio(verticalRatio));
+        const targetRatio = resolveTargetRatio(
+          activeSnapPointRef.current,
+          defaultSnapPointRef.current,
+          verticalRatio
+        );
+        activeRatioRef.current = targetRatio;
+        const target = Math.round(getViewportSize(position) * targetRatio);
         const applyOpenTarget = () => {
           startTransition(() => {
             if (canAnimateWithSpring()) {
@@ -511,21 +615,42 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       updateSize
     ]);
 
-    // Body scroll lock
+    // Controlled activeSnapPoint transitions while open
     useEffect(() => {
-      if (!lockScroll || !shouldRender || typeof document === 'undefined') {
+      const prev = prevActiveSnapRef.current;
+      prevActiveSnapRef.current = activeSnapPoint;
+      if (!open || activeSnapPoint === prev) {
         return;
       }
-      const prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
+      if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
+        const ratio = clampFraction(activeSnapPoint);
+        activeRatioRef.current = ratio;
+        const target = Math.round(getViewportSize(position) * ratio);
+        if (springTargetRef.current === target) {
+          return;
+        }
+        if (canAnimateWithSpring()) {
+          startSpringAnimation(target, 0);
+        } else {
+          updateSize(target);
+        }
+      }
+    }, [activeSnapPoint, open, position, canAnimateWithSpring, startSpringAnimation, updateSize]);
+
+    // Ref-counted body scroll lock
+    useEffect(() => {
+      if (!effectiveLockScroll || !shouldRender || typeof document === 'undefined') {
+        return;
+      }
+      acquireBodyScrollLock();
       return () => {
-        document.body.style.overflow = prevOverflow;
+        releaseBodyScrollLock();
       };
-    }, [lockScroll, shouldRender]);
+    }, [effectiveLockScroll, shouldRender]);
 
     // Focus management & restoration once panel is mounted
     useEffect(() => {
-      if (typeof document === 'undefined') {
+      if (typeof document === 'undefined' || !modal) {
         return;
       }
       if (open && shouldRender) {
@@ -540,7 +665,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         previousActiveElementRef.current = null;
         toRestore?.focus?.();
       }
-    }, [open, shouldRender]);
+    }, [open, shouldRender, modal]);
 
     // Keyboard navigation (Escape + focus trap)
     useEffect(() => {
@@ -554,7 +679,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
 
-        if (event.key === 'Tab' && panelRef.current) {
+        if (modal && event.key === 'Tab' && panelRef.current) {
           const focusable = getFocusableElements(panelRef.current);
           if (focusable.length === 0) {
             event.preventDefault();
@@ -575,9 +700,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [open, closeOnEscape]);
+    }, [open, closeOnEscape, modal]);
 
-    // Viewport / virtual keyboard awareness
+    // Viewport / virtual keyboard awareness (preserves active snap ratio)
     useEffect(() => {
       if (!keyboardAware || !open || typeof window === 'undefined') {
         return;
@@ -585,7 +710,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       const handleResize = () => {
         if (dragStateRef.current.phase !== 'dragging') {
-          updateSize(Math.round(getViewportSize(position) * clampRatio(verticalRatio)));
+          updateSize(Math.round(getViewportSize(position) * activeRatioRef.current));
         }
       };
 
@@ -595,7 +720,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         window.removeEventListener('resize', handleResize);
         window.visualViewport?.removeEventListener('resize', handleResize);
       };
-    }, [keyboardAware, open, position, verticalRatio, updateSize]);
+    }, [keyboardAware, open, position, updateSize]);
 
     const finishDrag = useCallback(() => {
       const state = dragStateRef.current;
@@ -611,6 +736,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const releaseVelocityPxPerMs = staleMs > 120 ? 0 : (state.velocityPxPerMs || avgVelocity);
 
       state.phase = 'idle';
+      state.activeMoveChannel = null;
       state.scrollableAncestors = [];
       setIsTracking(false);
       setIsDragging(false);
@@ -628,6 +754,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       const hasZeroSnap = normalizedSnaps[0] === 0;
       if (hasZeroSnap && (ratio <= dismissThreshold || releaseVelocityPxPerMs < -0.5)) {
+        activeRatioRef.current = 0;
         onSnapPointChangeRef.current?.(0, 0);
         if (canAnimateWithSpring()) {
           pendingCloseVelocityRef.current = releaseVelocityPxPerSec;
@@ -652,6 +779,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       const idx = normalizedSnaps.indexOf(closest);
+      activeRatioRef.current = closest;
       const targetSize = Math.round(viewport * closest);
       if (canAnimateWithSpring()) {
         startSpringAnimation(targetSize, releaseVelocityPxPerSec);
@@ -685,6 +813,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
         dragStateRef.current = {
           phase: immediateDrag ? 'dragging' : 'pending',
+          activeMoveChannel: null,
           startCoord: coord,
           startSize: initialSize,
           latestSize: initialSize,
@@ -705,11 +834,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     );
 
     const moveDrag = useCallback(
-      (clientX: number, clientY: number, nativeEvent?: TouchEvent) => {
+      (clientX: number, clientY: number, channel: MoveChannel, nativeEvent?: TouchEvent) => {
         const state = dragStateRef.current;
         if (state.phase === 'idle' || state.phase === 'blocked') {
           return;
         }
+        if (state.activeMoveChannel !== null && state.activeMoveChannel !== channel) {
+          return;
+        }
+        state.activeMoveChannel = channel;
 
         const coord = isHorizontal ? clientX : clientY;
         const rawDelta = coord - state.startCoord;
@@ -761,11 +894,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
 
-      const onPointerMove = (e: PointerEvent) => moveDrag(e.clientX, e.clientY);
-      const onMouseMove = (e: MouseEvent) => moveDrag(e.clientX, e.clientY);
+      const onPointerMove = (e: PointerEvent) => moveDrag(e.clientX, e.clientY, 'pointer');
+      const onMouseMove = (e: MouseEvent) => moveDrag(e.clientX, e.clientY, 'mouse');
       const onTouchMove = (e: TouchEvent) => {
         if (e.touches[0]) {
-          moveDrag(e.touches[0].clientX, e.touches[0].clientY, e);
+          moveDrag(e.touches[0].clientX, e.touches[0].clientY, 'touch', e);
         }
       };
       const onEnd = () => finishDrag();
@@ -790,13 +923,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     }, [isTracking, moveDrag, finishDrag]);
 
     const handleBackdropClick = useCallback(() => {
-      if (!backdrop) return;
+      if (!effectiveBackdrop) return;
       if (onBackdropClick) {
         onBackdropClick();
       } else if (closeOnBackdropClick) {
         setOpenRef.current(false);
       }
-    }, [backdrop, onBackdropClick, closeOnBackdropClick]);
+    }, [effectiveBackdrop, onBackdropClick, closeOnBackdropClick]);
 
     if (!shouldRender) {
       return null;
@@ -868,7 +1001,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const content = (
       <>
-        {backdrop && (
+        {effectiveBackdrop && (
           <div
             className={`draggable-react-drawer-backdrop ${backdropClassName}`.trim()}
             onClick={handleBackdropClick}
@@ -887,7 +1020,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         <div
           ref={panelRef}
           role="dialog"
-          aria-modal="true"
+          aria-modal={modal ? 'true' : undefined}
           aria-hidden={!open}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}

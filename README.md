@@ -60,11 +60,15 @@ export function App() {
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) |
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions for drag snapping |
+| `activeSnapPoint` | `number \| null` | — | Controlled snap point fraction (`0`–`1`) |
+| `defaultSnapPoint` | `number` | — | Uncontrolled initial snap fraction (`0`–`1`, overrides `verticalRatio`) |
+| `modal` | `boolean` | `true` | Modal behavior (`aria-modal`, focus trap, default backdrop & scroll lock) |
 | `nestedScroll` | `boolean` | `true` | Hand off nested scrollable content at edges |
 | `spring` | `boolean \| SpringConfig` | `false` | Velocity-preserving spring settle (`rAF`) |
 | `draggable` | `boolean` | `true` | Enable drag resize & swipe-to-dismiss |
 | `dragHandle` / `showHandle` | `boolean` | `true` | Toggle built-in pill handle |
-| `backdrop` / `closeOnEscape` | `boolean` | `true` | Modal backdrop & `Escape` dismiss |
+| `backdrop` / `lockScroll` | `boolean` | `modal` | Backdrop overlay & body scroll lock (default `true` when `modal`, `false` when `modal={false}`) |
+| `closeOnEscape` | `boolean` | `true` | Dismiss drawer on `Escape` key |
 | `onHeightChange` / `onSnapPointChange` | callbacks | — | Live size (`px`) & snap settle callbacks |
 
 See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the full prop table, `SpringConfig`, nested scroll boundaries, `DrawerRef`, and accessibility details.
