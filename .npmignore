@@ -2,6 +2,6 @@ src
 docs
 demo
 _site
-rollup.config.js
-.babelrc
+coverage
+.github
 .idea*

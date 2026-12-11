@@ -1360,4 +1360,418 @@ describe('Drawer Component', () => {
       expect(document.body.style.overflow).toBe('hidden');
     });
   });
+  describe('audit bug fixes', () => {
+    const dispatchTouch = (
+      type: 'touchmove' | 'touchend' | 'touchcancel',
+      clientY: number | null,
+      target: EventTarget = window
+    ) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const touches = clientY === null ? [] : [{ clientX: 0, clientY }];
+      Object.defineProperty(event, 'touches', { value: touches });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    };
+    const dispatchPointer = (type: string, clientY: number) => {
+      act(() => {
+        window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { clientX: 0, clientY }));
+      });
+    };
+
+    it('tracks touch drags via touchmove (preventDefault) and ignores pointermove/pointercancel for touch gestures', () => {
+      const onSnapPointChange = jest.fn();
+      render(
+        <Drawer
+          open={true}
+          setOpen={jest.fn()}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Touch Content</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+      const handle = screen.getByTestId('drawer-handle');
+      expect(dialog).toHaveStyle('height: 400px');
+
+      fireEvent.touchStart(handle, { touches: [{ clientX: 0, clientY: 400 }] });
+      // Browsers dispatch pointermove before touchmove; it must not lock the channel
+      dispatchPointer('pointermove', 300);
+      expect(dialog).toHaveStyle('height: 400px');
+
+      const move = dispatchTouch('touchmove', 300);
+      expect(move.defaultPrevented).toBe(true);
+      expect(dialog).toHaveStyle('height: 500px');
+
+      // Browser claims the touch for panning: pointercancel must not end the touch drag
+      dispatchPointer('pointercancel', 250);
+      const move2 = dispatchTouch('touchmove', 200);
+      expect(move2.defaultPrevented).toBe(true);
+      expect(dialog).toHaveStyle('height: 600px');
+
+      dispatchTouch('touchend', null);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
+      expect(dialog).toHaveStyle('height: 600px');
+
+      // Gesture ended: further touchmoves are ignored
+      dispatchTouch('touchmove', 0);
+      expect(dialog).toHaveStyle('height: 600px');
+    });
+
+    it('ends a touch drag on touchcancel', () => {
+      const onSnapPointChange = jest.fn();
+      render(
+        <Drawer open={true} setOpen={jest.fn()} verticalRatio={50} onSnapPointChange={onSnapPointChange}>
+          <div>Touch Cancel</div>
+        </Drawer>
+      );
+      fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [{ clientX: 0, clientY: 400 }] });
+      dispatchTouch('touchmove', 380);
+      dispatchTouch('touchcancel', null);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0.5, 2);
+      dispatchTouch('touchmove', 0);
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 400px');
+    });
+
+    it('still ends mouse-initiated drags on pointercancel', () => {
+      const onSnapPointChange = jest.fn();
+      render(
+        <Drawer open={true} setOpen={jest.fn()} verticalRatio={50} onSnapPointChange={onSnapPointChange}>
+          <div>Mouse Cancel</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 200 });
+      expect(dialog).toHaveStyle('height: 600px');
+      dispatchPointer('pointercancel', 200);
+      expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
+      fireEvent.mouseMove(window, { clientY: 0 });
+      expect(dialog).toHaveStyle('height: 600px');
+    });
+
+    it('sets touch-action: none on the panel only when draggable without nestedScroll', () => {
+      // jsdom's CSSStyleDeclaration drops touch-action, so inspect server-rendered markup.
+      // The built-in handle always carries one `touch-action:none`.
+      const count = (el: React.ReactElement) =>
+        (renderToString(el).match(/touch-action:none/g) ?? []).length;
+      expect(count(<Drawer open={true} setOpen={() => {}}><div>TA</div></Drawer>)).toBe(1);
+      expect(
+        count(<Drawer open={true} setOpen={() => {}} nestedScroll={false}><div>TA</div></Drawer>)
+      ).toBe(2);
+      expect(
+        count(
+          <Drawer open={true} setOpen={() => {}} nestedScroll={false} draggable={false}>
+            <div>TA</div>
+          </Drawer>
+        )
+      ).toBe(1);
+    });
+
+    it('maps snapTo and onSnapPointChange indices to the original (unsorted) snapPoints array', () => {
+      const ref = React.createRef<DrawerRef>();
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+      render(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={50}
+          snapPoints={[1, Number.NaN, 0.25, 0, 0.5]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Unsorted</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+
+      act(() => ref.current?.snapTo(0));
+      expect(dialog).toHaveStyle('height: 800px');
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(1, 0);
+
+      act(() => ref.current?.snapTo(2));
+      expect(dialog).toHaveStyle('height: 200px');
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.25, 2);
+
+      // Invalid (NaN) and out-of-range indices are ignored
+      onSnapPointChange.mockClear();
+      act(() => ref.current?.snapTo(1));
+      act(() => ref.current?.snapTo(5));
+      expect(onSnapPointChange).not.toHaveBeenCalled();
+
+      // Drag 200px -> ~400px settles on 0.5 which is index 4 in the user's array
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 600 });
+      fireEvent.mouseMove(window, { clientY: 400 });
+      act(() => {
+        jest.advanceTimersByTime(200);
+      });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.5, 4);
+
+      // Swipe-to-dismiss reports the original index of 0 (3)
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 780 });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0, 3);
+      expect(setOpen).toHaveBeenCalledWith(false);
+
+      act(() => ref.current?.snapTo(3));
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0, 3);
+    });
+
+    it('does not re-attach window drag listeners on every frame with an inline snapPoints array', () => {
+      const addSpy = jest.spyOn(window, 'addEventListener');
+      function InlineSnaps() {
+        const [size, setSize] = React.useState(0);
+        return (
+          <Drawer
+            open={true}
+            setOpen={() => {}}
+            verticalRatio={50}
+            snapPoints={[0, 0.5, 1]}
+            onHeightChange={setSize}
+          >
+            <div>{size}</div>
+          </Drawer>
+        );
+      }
+      render(<InlineSnaps />);
+      addSpy.mockClear();
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      for (let y = 390; y >= 300; y -= 10) {
+        fireEvent.mouseMove(window, { clientY: y });
+      }
+      const moveAdds = addSpy.mock.calls.filter(([type]) => type === 'mousemove').length;
+      expect(moveAdds).toBe(1);
+      fireEvent.mouseUp(window);
+      addSpy.mockRestore();
+    });
+
+    it('fully controls activeSnapPoint: drag reports target and settles to the prop value', () => {
+      const onSnapPointChange = jest.fn();
+      function Controlled({ follow }: { follow: boolean }) {
+        const [snap, setSnap] = React.useState<number>(0.5);
+        return (
+          <>
+            <button data-testid="reset" onClick={() => setSnap(0.5)}>
+              reset
+            </button>
+            <Drawer
+              open={true}
+              setOpen={() => {}}
+              snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+              activeSnapPoint={snap}
+              onSnapPointChange={(value, index) => {
+                onSnapPointChange(value, index);
+                if (follow) setSnap(value);
+              }}
+            >
+              <div>Controlled</div>
+            </Drawer>
+          </>
+        );
+      }
+
+      // Parent that follows onSnapPointChange
+      const { unmount } = render(<Controlled follow={true} />);
+      let dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveStyle('height: 400px');
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 200 });
+      act(() => {
+        jest.advanceTimersByTime(200);
+      });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.75, 3);
+      expect(dialog).toHaveStyle('height: 600px');
+
+      // Re-setting the prop back to a previous value after a drag takes effect
+      fireEvent.click(screen.getByTestId('reset'));
+      expect(dialog).toHaveStyle('height: 400px');
+      unmount();
+
+      // Parent that ignores onSnapPointChange: drawer snaps back to the prop
+      render(<Controlled follow={false} />);
+      dialog = screen.getByRole('dialog');
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 200 });
+      act(() => {
+        jest.advanceTimersByTime(200);
+      });
+      fireEvent.mouseUp(window);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.75, 3);
+      expect(dialog).toHaveStyle('height: 400px');
+    });
+
+    it('routes snapTo through onSnapPointChange when activeSnapPoint is controlled', () => {
+      const ref = React.createRef<DrawerRef>();
+      const onSnapPointChange = jest.fn();
+      const { rerender } = render(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={jest.fn()}
+          snapPoints={[0, 0.5, 1]}
+          activeSnapPoint={0.5}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Ctl</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+      act(() => ref.current?.snapTo(2));
+      expect(onSnapPointChange).toHaveBeenCalledWith(1, 2);
+      expect(dialog).toHaveStyle('height: 400px');
+      rerender(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={jest.fn()}
+          snapPoints={[0, 0.5, 1]}
+          activeSnapPoint={1}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>Ctl</div>
+        </Drawer>
+      );
+      expect(dialog).toHaveStyle('height: 800px');
+    });
+
+    it('closes only the topmost drawer on Escape when drawers are stacked', () => {
+      const outerSetOpen = jest.fn();
+      const innerSetOpen = jest.fn();
+      const windowListener = jest.fn();
+      window.addEventListener('keydown', windowListener);
+      const { rerender } = render(
+        <>
+          <Drawer open={true} setOpen={outerSetOpen} aria-label="outer">
+            <div>Outer</div>
+          </Drawer>
+          <Drawer open={false} setOpen={innerSetOpen} aria-label="inner">
+            <div>Inner</div>
+          </Drawer>
+        </>
+      );
+      rerender(
+        <>
+          <Drawer open={true} setOpen={outerSetOpen} aria-label="outer">
+            <div>Outer</div>
+          </Drawer>
+          <Drawer open={true} setOpen={innerSetOpen} aria-label="inner">
+            <div>Inner</div>
+          </Drawer>
+        </>
+      );
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(innerSetOpen).toHaveBeenCalledWith(false);
+      expect(outerSetOpen).not.toHaveBeenCalled();
+      expect(windowListener).not.toHaveBeenCalled();
+
+      rerender(
+        <>
+          <Drawer open={true} setOpen={outerSetOpen} aria-label="outer">
+            <div>Outer</div>
+          </Drawer>
+          <Drawer open={false} setOpen={innerSetOpen} aria-label="inner">
+            <div>Inner</div>
+          </Drawer>
+        </>
+      );
+      innerSetOpen.mockClear();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(outerSetOpen).toHaveBeenCalledWith(false);
+      expect(innerSetOpen).not.toHaveBeenCalled();
+      window.removeEventListener('keydown', windowListener);
+    });
+
+    it('topmost drawer with closeOnEscape={false} swallows nothing and closes nothing below it', () => {
+      const outerSetOpen = jest.fn();
+      const { rerender } = render(
+        <Drawer open={true} setOpen={outerSetOpen}>
+          <div>Outer</div>
+        </Drawer>
+      );
+      rerender(
+        <>
+          <Drawer open={true} setOpen={outerSetOpen}>
+            <div>Outer</div>
+          </Drawer>
+          <Drawer open={true} setOpen={jest.fn()} closeOnEscape={false}>
+            <div>Inner</div>
+          </Drawer>
+        </>
+      );
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(outerSetOpen).not.toHaveBeenCalled();
+    });
+
+    it('ignores Escape that was already handled (defaultPrevented)', () => {
+      const setOpen = jest.fn();
+      render(
+        <Drawer open={true} setOpen={setOpen}>
+          <input data-testid="field" />
+        </Drawer>
+      );
+      const field = screen.getByTestId('field');
+      field.addEventListener('keydown', (e) => e.preventDefault());
+      fireEvent.keyDown(field, { key: 'Escape' });
+      expect(setOpen).not.toHaveBeenCalled();
+    });
+
+    it('restores focus to the trigger when unmounted while open', () => {
+      const trigger = document.createElement('button');
+      document.body.appendChild(trigger);
+      trigger.focus();
+      const { unmount } = render(
+        <Drawer open={true} setOpen={jest.fn()}>
+          <div>Focus</div>
+        </Drawer>
+      );
+      expect(document.activeElement).toBe(screen.getByRole('dialog'));
+      unmount();
+      expect(document.activeElement).toBe(trigger);
+      trigger.remove();
+    });
+
+    it('reflects the modal prop in aria-modal', () => {
+      const { rerender } = render(
+        <Drawer open={true} setOpen={jest.fn()}>
+          <div>A</div>
+        </Drawer>
+      );
+      expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
+      rerender(
+        <Drawer open={true} setOpen={jest.fn()} modal={false}>
+          <div>A</div>
+        </Drawer>
+      );
+      expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal');
+    });
+
+    it('does not dismiss on swipe when snapPoints has no 0 (documented behaviour)', () => {
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+      render(
+        <Drawer
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={50}
+          snapPoints={[0.25, 0.5, 1]}
+          onSnapPointChange={onSnapPointChange}
+        >
+          <div>No zero</div>
+        </Drawer>
+      );
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 790 });
+      fireEvent.mouseUp(window);
+      expect(setOpen).not.toHaveBeenCalled();
+      expect(onSnapPointChange).toHaveBeenCalledWith(0.25, 0);
+    });
+  });
 });

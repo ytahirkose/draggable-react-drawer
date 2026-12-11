@@ -28,9 +28,19 @@ interface ResolvedSpringConfig {
 
 type GesturePhase = 'idle' | 'pending' | 'dragging' | 'blocked';
 type MoveChannel = 'pointer' | 'mouse' | 'touch';
+type GestureSource = 'mouse' | 'touch';
+
+interface SnapEntry {
+  /** Normalized (clamped 0..1) snap value */
+  value: number;
+  /** Index into the user's original `snapPoints` array (or DEFAULT_SNAP_POINTS) */
+  index: number;
+}
 
 interface DragGestureState {
   phase: GesturePhase;
+  /** Input that started the gesture; touch gestures only follow `touchmove`/`touchend` */
+  source: GestureSource;
   activeMoveChannel: MoveChannel | null;
   startCoord: number;
   startSize: number;
@@ -41,6 +51,45 @@ interface DragGestureState {
   velocityPxPerMs: number;
   hasMoved: boolean;
   scrollableAncestors: HTMLElement[];
+}
+
+interface OpenDrawerEntry {
+  id: number;
+  isModal: () => boolean;
+}
+
+/**
+ * Module-level stack of currently open drawers (in open order). Only the topmost
+ * drawer handles `Escape`, and only the topmost modal drawer traps `Tab`.
+ */
+const openDrawerStack: OpenDrawerEntry[] = [];
+let drawerIdCounter = 0;
+
+function isTopmostDrawer(id: number): boolean {
+  return openDrawerStack.length > 0 && openDrawerStack[openDrawerStack.length - 1].id === id;
+}
+
+function isTopmostModalDrawer(id: number): boolean {
+  for (let i = openDrawerStack.length - 1; i >= 0; i--) {
+    if (openDrawerStack[i].isModal()) {
+      return openDrawerStack[i].id === id;
+    }
+  }
+  return false;
+}
+
+function buildSnapEntries(snapPoints: readonly number[] | undefined): SnapEntry[] {
+  const source = Array.isArray(snapPoints) ? snapPoints : DEFAULT_SNAP_POINTS;
+  const entries: SnapEntry[] = [];
+  source.forEach((p, index) => {
+    if (typeof p === 'number' && Number.isFinite(p)) {
+      entries.push({ value: Math.min(1, Math.max(0, p)), index });
+    }
+  });
+  const effective =
+    entries.length > 0 ? entries : DEFAULT_SNAP_POINTS.map((value, index) => ({ value, index }));
+  // Stable sort by value, ties resolved by original index
+  return effective.slice().sort((a, b) => a.value - b.value || a.index - b.index);
 }
 
 let scrollLockCount = 0;
@@ -290,6 +339,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const handleRef = useRef<HTMLDivElement | null>(null);
     const previousActiveElementRef = useRef<HTMLElement | null>(null);
     const wasFocusedOnOpenRef = useRef(false);
+    const drawerIdRef = useRef<number | null>(null);
+    if (drawerIdRef.current === null) {
+      drawerIdCounter += 1;
+      drawerIdRef.current = drawerIdCounter;
+    }
+    const modalRef = useRef(modal);
+    modalRef.current = modal;
 
     const setOpenRef = useRef(setOpen);
     const onHeightChangeRef = useRef(onHeightChange);
@@ -315,6 +371,16 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const initialRatio = resolveTargetRatio(activeSnapPoint, defaultSnapPoint, verticalRatio);
     const activeRatioRef = useRef<number>(initialRatio);
     const prevActiveSnapRef = useRef<number | null | undefined>(activeSnapPoint);
+    // Controlled mode: a finite numeric `activeSnapPoint` owns the resting snap point.
+    const isSnapControlled =
+      typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint);
+    const isSnapControlledRef = useRef(isSnapControlled);
+    isSnapControlledRef.current = isSnapControlled;
+    // Bumped after a drag release / snapTo in controlled mode so the drawer settles
+    // onto whatever `activeSnapPoint` the parent renders next.
+    const [snapSettleRequest, setSnapSettleRequest] = useState(0);
+    const prevSnapSettleRequestRef = useRef(0);
+    const settleVelocityRef = useRef(0);
 
     const [currentSize, setCurrentSize] = useState<number>(() =>
       open && typeof window !== 'undefined'
@@ -331,6 +397,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const dragStateRef = useRef<DragGestureState>({
       phase: 'idle',
+      source: 'mouse',
       activeMoveChannel: null,
       startCoord: 0,
       startSize: 0,
@@ -372,12 +439,20 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const effectiveDurationRef = useRef(effectiveDuration);
     effectiveDurationRef.current = effectiveDuration;
 
-    const normalizedSnaps = useMemo(() => {
-      const valid = snapPoints
-        .filter((p) => typeof p === 'number' && Number.isFinite(p))
-        .map((p) => Math.min(1, Math.max(0, p)));
-      return (valid.length > 0 ? valid : DEFAULT_SNAP_POINTS).slice().sort((a, b) => a - b);
-    }, [snapPoints]);
+    // Memoize by value so inline `snapPoints={[...]}` arrays do not rebuild callbacks every render
+    const snapKey = Array.isArray(snapPoints) ? snapPoints.map(String).join('|') : '';
+    const snapPointsRef = useRef(snapPoints);
+    snapPointsRef.current = snapPoints;
+    // Intentionally keyed by value (snapKey) rather than array identity
+    const snapEntries = useMemo(() => buildSnapEntries(snapPointsRef.current), [snapKey]);
+    const normalizedSnaps = useMemo(() => snapEntries.map((e) => e.value), [snapEntries]);
+    const originalIndexOf = useCallback(
+      (value: number): number => {
+        const entry = snapEntries.find((e) => e.value === value);
+        return entry ? entry.index : -1;
+      },
+      [snapEntries]
+    );
 
     const updateSize = useCallback((nextSize: number) => {
       const clamped = Math.max(0, Math.round(nextSize));
@@ -504,10 +579,19 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const snapTo = useCallback(
       (index: number) => {
-        if (index < 0 || index >= normalizedSnaps.length) {
+        // `index` refers to the user's original `snapPoints` array (not the sorted copy)
+        const entry = snapEntries.find((e) => e.index === index);
+        if (!entry) {
           return;
         }
-        const snap = normalizedSnaps[index];
+        const snap = entry.value;
+        if (isSnapControlledRef.current && snap !== 0) {
+          // Controlled: notify the parent and settle onto the next `activeSnapPoint` it renders
+          onSnapPointChangeRef.current?.(snap, index);
+          settleVelocityRef.current = 0;
+          setSnapSettleRequest((n) => n + 1);
+          return;
+        }
         activeRatioRef.current = snap;
         const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
@@ -521,7 +605,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setOpenRef.current(false);
         }
       },
-      [normalizedSnaps, position, canAnimateWithSpring, startSpringAnimation, updateSize]
+      [snapEntries, position, canAnimateWithSpring, startSpringAnimation, updateSize]
     );
 
     useImperativeHandle(
@@ -615,11 +699,22 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       updateSize
     ]);
 
-    // Controlled activeSnapPoint transitions while open
+    // Controlled activeSnapPoint transitions while open. Runs when the prop changes or
+    // when a drag release / snapTo requested a settle, and compares against the drawer's
+    // current internal size (not the previous prop) so the prop always wins.
     useEffect(() => {
-      const prev = prevActiveSnapRef.current;
+      const prevProp = prevActiveSnapRef.current;
       prevActiveSnapRef.current = activeSnapPoint;
-      if (!open || activeSnapPoint === prev) {
+      const settleRequested = snapSettleRequest !== prevSnapSettleRequestRef.current;
+      prevSnapSettleRequestRef.current = snapSettleRequest;
+      const velocity = settleVelocityRef.current;
+      settleVelocityRef.current = 0;
+
+      if (!open || (activeSnapPoint === prevProp && !settleRequested)) {
+        return;
+      }
+      if (dragStateRef.current.phase === 'dragging') {
+        // Never yank the panel mid-drag; the release will request a settle.
         return;
       }
       if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
@@ -629,13 +724,42 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (springTargetRef.current === target) {
           return;
         }
+        if (springRafRef.current === null && currentSizeRef.current === target) {
+          return;
+        }
         if (canAnimateWithSpring()) {
-          startSpringAnimation(target, 0);
+          startSpringAnimation(target, velocity);
         } else {
           updateSize(target);
         }
       }
-    }, [activeSnapPoint, open, position, canAnimateWithSpring, startSpringAnimation, updateSize]);
+    }, [
+      activeSnapPoint,
+      snapSettleRequest,
+      open,
+      position,
+      canAnimateWithSpring,
+      startSpringAnimation,
+      updateSize
+    ]);
+
+    // Register in the module-level open-drawer stack (Escape / focus-trap ownership)
+    useEffect(() => {
+      if (!open) {
+        return;
+      }
+      const entry: OpenDrawerEntry = {
+        id: drawerIdRef.current as number,
+        isModal: () => modalRef.current
+      };
+      openDrawerStack.push(entry);
+      return () => {
+        const idx = openDrawerStack.indexOf(entry);
+        if (idx !== -1) {
+          openDrawerStack.splice(idx, 1);
+        }
+      };
+    }, [open]);
 
     // Ref-counted body scroll lock
     useEffect(() => {
@@ -667,19 +791,39 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
     }, [open, shouldRender, modal]);
 
+    // Restore focus if the drawer is unmounted while still open
+    useEffect(() => {
+      return () => {
+        if (wasFocusedOnOpenRef.current) {
+          wasFocusedOnOpenRef.current = false;
+          const toRestore = previousActiveElementRef.current;
+          previousActiveElementRef.current = null;
+          if (toRestore && toRestore.isConnected) {
+            toRestore.focus?.();
+          }
+        }
+      };
+    }, []);
+
     // Keyboard navigation (Escape + focus trap)
     useEffect(() => {
       if (!open || typeof document === 'undefined') {
         return;
       }
 
+      const drawerId = drawerIdRef.current as number;
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === 'Escape' && closeOnEscape) {
+        if (event.key === 'Escape') {
+          // Only the topmost open drawer reacts to Escape (stacked drawers close one at a time)
+          if (!closeOnEscape || event.defaultPrevented || !isTopmostDrawer(drawerId)) {
+            return;
+          }
+          event.stopPropagation();
           setOpenRef.current(false);
           return;
         }
 
-        if (modal && event.key === 'Tab' && panelRef.current) {
+        if (modal && event.key === 'Tab' && panelRef.current && isTopmostModalDrawer(drawerId)) {
           const focusable = getFocusableElements(panelRef.current);
           if (focusable.length === 0) {
             event.preventDefault();
@@ -752,10 +896,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         Math.min(MAX_SPRING_VELOCITY, releaseVelocityPxPerMs * 1000)
       );
 
+      // Swipe-to-dismiss (and dismissThreshold) only apply when 0 is one of the snap points
       const hasZeroSnap = normalizedSnaps[0] === 0;
       if (hasZeroSnap && (ratio <= dismissThreshold || releaseVelocityPxPerMs < -0.5)) {
         activeRatioRef.current = 0;
-        onSnapPointChangeRef.current?.(0, 0);
+        onSnapPointChangeRef.current?.(0, originalIndexOf(0));
         if (canAnimateWithSpring()) {
           pendingCloseVelocityRef.current = releaseVelocityPxPerSec;
           startSpringAnimation(0, releaseVelocityPxPerSec);
@@ -778,7 +923,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
       }
 
-      const idx = normalizedSnaps.indexOf(closest);
+      const idx = originalIndexOf(closest);
+      if (isSnapControlledRef.current) {
+        // Controlled: report the release target, then settle onto the `activeSnapPoint`
+        // the parent renders in response (or back onto the current one if unchanged).
+        onSnapPointChangeRef.current?.(closest, idx);
+        settleVelocityRef.current = releaseVelocityPxPerSec;
+        setSnapSettleRequest((n) => n + 1);
+        return;
+      }
       activeRatioRef.current = closest;
       const targetSize = Math.round(viewport * closest);
       if (canAnimateWithSpring()) {
@@ -790,6 +943,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     }, [
       position,
       normalizedSnaps,
+      originalIndexOf,
       dismissThreshold,
       canAnimateWithSpring,
       startSpringAnimation,
@@ -797,7 +951,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     ]);
 
     const beginGesture = useCallback(
-      (clientX: number, clientY: number, target: EventTarget | null, fromHandle: boolean) => {
+      (
+        clientX: number,
+        clientY: number,
+        target: EventTarget | null,
+        fromHandle: boolean,
+        source: GestureSource
+      ) => {
         if (!draggable) return;
         stopSpringAnimation();
 
@@ -813,7 +973,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
         dragStateRef.current = {
           phase: immediateDrag ? 'dragging' : 'pending',
-          activeMoveChannel: null,
+          source,
+          // Touch gestures are tracked exclusively via touch events: browsers fire
+          // pointermove before touchmove, and only touchmove can preventDefault scrolling.
+          activeMoveChannel: source === 'touch' ? 'touch' : null,
           startCoord: coord,
           startSize: initialSize,
           latestSize: initialSize,
@@ -839,8 +1002,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (state.phase === 'idle' || state.phase === 'blocked') {
           return;
         }
-        if (state.activeMoveChannel !== null && state.activeMoveChannel !== channel) {
-          return;
+        if (state.source === 'touch') {
+          if (channel !== 'touch') {
+            return;
+          }
+        } else {
+          if (channel === 'touch') {
+            return;
+          }
+          if (state.activeMoveChannel !== null && state.activeMoveChannel !== channel) {
+            return;
+          }
         }
         state.activeMoveChannel = channel;
 
@@ -888,39 +1060,56 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       [position, isHorizontal, normalizedSnaps, updateSize]
     );
 
-    // Attach document-level move/end listeners once per gesture
+    const moveDragRef = useRef(moveDrag);
+    const finishDragRef = useRef(finishDrag);
+    moveDragRef.current = moveDrag;
+    finishDragRef.current = finishDrag;
+
+    // Attach window-level move/end listeners once per gesture (stable across re-renders)
     useEffect(() => {
       if (!isTracking || typeof window === 'undefined') {
         return;
       }
 
-      const onPointerMove = (e: PointerEvent) => moveDrag(e.clientX, e.clientY, 'pointer');
-      const onMouseMove = (e: MouseEvent) => moveDrag(e.clientX, e.clientY, 'mouse');
+      const onPointerMove = (e: PointerEvent) =>
+        moveDragRef.current(e.clientX, e.clientY, 'pointer');
+      const onMouseMove = (e: MouseEvent) => moveDragRef.current(e.clientX, e.clientY, 'mouse');
       const onTouchMove = (e: TouchEvent) => {
         if (e.touches[0]) {
-          moveDrag(e.touches[0].clientX, e.touches[0].clientY, 'touch', e);
+          moveDragRef.current(e.touches[0].clientX, e.touches[0].clientY, 'touch', e);
         }
       };
-      const onEnd = () => finishDrag();
+      // Mouse/pointer end events never end a touch gesture (e.g. `pointercancel` fired
+      // when the browser claims the touch for panning); touch gestures end on touchend/touchcancel.
+      const onMouseEnd = () => {
+        if (dragStateRef.current.source !== 'touch') finishDragRef.current();
+      };
+      const onTouchEnd = (e: TouchEvent) => {
+        if (dragStateRef.current.source !== 'touch') return;
+        if (e.type === 'touchend' && e.touches && e.touches.length > 0) return;
+        finishDragRef.current();
+      };
 
       window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onEnd);
-      window.addEventListener('pointercancel', onEnd);
+      window.addEventListener('pointerup', onMouseEnd);
+      window.addEventListener('pointercancel', onMouseEnd);
       window.addEventListener('mousemove', onMouseMove);
-      window.addEventListener('mouseup', onEnd);
+      window.addEventListener('mouseup', onMouseEnd);
       window.addEventListener('touchmove', onTouchMove, { passive: false });
-      window.addEventListener('touchend', onEnd);
+      window.addEventListener('touchend', onTouchEnd);
+      window.addEventListener('touchcancel', onTouchEnd);
 
       return () => {
         window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', onEnd);
-        window.removeEventListener('pointercancel', onEnd);
+        window.removeEventListener('pointerup', onMouseEnd);
+        window.removeEventListener('pointercancel', onMouseEnd);
         window.removeEventListener('mousemove', onMouseMove);
-        window.removeEventListener('mouseup', onEnd);
+        window.removeEventListener('mouseup', onMouseEnd);
         window.removeEventListener('touchmove', onTouchMove);
-        window.removeEventListener('touchend', onEnd);
+        window.removeEventListener('touchend', onTouchEnd);
+        window.removeEventListener('touchcancel', onTouchEnd);
       };
-    }, [isTracking, moveDrag, finishDrag]);
+    }, [isTracking]);
 
     const handleBackdropClick = useCallback(() => {
       if (!effectiveBackdrop) return;
@@ -969,10 +1158,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         data-testid="drawer-handle"
         className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
         onMouseDown={(e) => {
-          if (e.button === 0) beginGesture(e.clientX, e.clientY, e.target, true);
+          if (e.button === 0) beginGesture(e.clientX, e.clientY, e.target, true, 'mouse');
         }}
         onTouchStart={(e) => {
-          if (e.touches[0]) beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, true);
+          if (e.touches[0]) {
+            beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, true, 'touch');
+          }
         }}
         style={{
           display: 'flex',
@@ -1037,7 +1228,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
                   if (!customHandle && isInteractiveTarget(e.target)) {
                     return;
                   }
-                  beginGesture(e.clientX, e.clientY, e.target, customHandle);
+                  beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
                 }
               : undefined
           }
@@ -1052,7 +1243,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
                   if (!customHandle && isInteractiveTarget(e.target)) {
                     return;
                   }
-                  beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, customHandle);
+                  beginGesture(
+                    e.touches[0].clientX,
+                    e.touches[0].clientY,
+                    e.target,
+                    customHandle,
+                    'touch'
+                  );
                 }
               : undefined
           }
@@ -1067,6 +1264,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             flexDirection: isHorizontal ? 'row' : 'column',
             overflow: 'hidden',
             outline: 'none',
+            // Without nested-scroll handoff the whole panel is a drag surface, so opt out of
+            // native panning there. With nestedScroll the content must stay pannable; drags
+            // are then protected by preventDefault on the non-passive touchmove listener.
+            ...(draggable && !nestedScroll ? { touchAction: 'none' } : null),
             transition: disablePanelCssTransition
               ? 'none'
               : `${isHorizontal ? 'width' : 'height'} ${effectiveDuration}ms ease-in-out`,

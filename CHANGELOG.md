@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **`"use client"` directive restored in the build output.** tsup's tree-shaking pass dropped the esbuild banner, so published bundles lacked the directive needed by the Next.js App Router. It is now prepended after the build.
+- **Touch drags cut short on mobile:** Touch-initiated gestures are now tracked exclusively through `touchmove` / `touchend` / `touchcancel`. Previously the browser's `pointermove` (dispatched before `touchmove`) locked the move channel to `pointer`, so `touchmove` never called `preventDefault()`, the page started panning and the resulting `pointercancel` ended the drag. `pointercancel` / `pointerup` / `mouseup` no longer end touch gestures; mouse gestures are unchanged.
+- **Missing `touchcancel` handling:** A cancelled touch (e.g. system gesture, incoming call) now ends the drag instead of leaving the drawer stuck in a tracking state.
+- **`snapTo(index)` / `onSnapPointChange` index mismatch:** Indices now refer to the `snapPoints` array exactly as passed (as documented), instead of an internally sorted and filtered copy. Non-finite entries are ignored but keep their slot.
+- **Controlled `activeSnapPoint`:** When `activeSnapPoint` is a finite number, drag releases and `snapTo` now report through `onSnapPointChange` and settle onto the next rendered `activeSnapPoint`; re-setting the prop to a value it had before a drag now takes effect.
+- **Listener churn with inline `snapPoints`:** Snap points are memoized by value and window drag listeners are attached once per gesture via refs, instead of being re-attached on every drag frame when `snapPoints={[...]}` is written inline.
+- **Stacked drawers & `Escape`:** A module-level open-drawer stack ensures only the topmost open drawer handles `Escape` (and stops its propagation); `Escape` events already `preventDefault`-ed by content are ignored. Only the topmost modal drawer traps `Tab`.
+- **Focus restoration on unmount:** A modal drawer unmounted while open now restores focus to the previously focused element.
+- **Package `exports`:** CommonJS consumers now resolve `./dist/index.d.cts` types (`"type": "module"` package); added the `./package.json` subpath.
+
+### Changed (behaviour)
+- With a numeric `activeSnapPoint`, a drag that the parent does not acknowledge (by updating `activeSnapPoint` in `onSnapPointChange`) now springs back to the controlled value, and `ref.snapTo()` to a non-zero snap only notifies `onSnapPointChange`. Use `defaultSnapPoint` (or omit `activeSnapPoint`) for uncontrolled behaviour.
+- With unsorted `snapPoints` or non-finite entries, the `index` passed to/reported by `snapTo` / `onSnapPointChange` changes to the original array index. Sorted arrays (including the default) are unaffected.
+- With multiple drawers open, `Escape` now closes only the topmost one.
+- With `draggable` and `nestedScroll={false}`, the panel now sets `touch-action: none` (overridable via `style`).
+
+### Documentation
+- `docs/GUIDE.md`: added `modal`, `activeSnapPoint`, `defaultSnapPoint` to the prop table; `backdrop` / `lockScroll` default to `modal`; `aria-modal` only when `modal`; documented that swipe-to-dismiss and `dismissThreshold` require a `0` snap point (unchanged, intentional: omitting `0` is how to build a non-dismissable sheet); documented that `container` defaults to inline rendering (unchanged for compatibility) and how to portal to `document.body` when transformed ancestors break `position: fixed`; added stacked-drawer and touch sections.
+- Marked the unused `DrawerState` type and the inert `unstable_useFormStatus` / `unstable_useFormState` props as `@deprecated` (still exported/accepted).
+- Cleaned `.npmignore` of non-existent `rollup.config.js` / `.babelrc` entries (the `files` field controls the published tarball).
+
 ## [2.3.0] - 2026-12-07
 
 ### Added

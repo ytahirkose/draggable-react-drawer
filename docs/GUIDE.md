@@ -22,22 +22,25 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `children` | `ReactNode` | — | **Required.** Drawer content |
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) when opened |
-| `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Normalized viewport snap points (`0`–`1`) |
+| `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Normalized viewport snap points (`0`–`1`), any order. Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
+| `activeSnapPoint` | `number \| null` | — | Controlled snap point fraction (`0`–`1`). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
+| `defaultSnapPoint` | `number` | — | Uncontrolled initial snap fraction (`0`–`1`); takes precedence over `verticalRatio` |
+| `modal` | `boolean` | `true` | Modal dialog: `aria-modal="true"`, focus capture & `Tab` trap, and default `backdrop` / `lockScroll`. `false` renders a non-modal panel |
 | `animationDuration` | `number` | `300` | Open/close transition duration in `ms` |
 | `draggable` | `boolean` | `true` | Enable drag-to-resize and swipe-to-dismiss |
 | `nestedScroll` | `boolean` | `true` | Hand off nested scrollable lists at boundaries before dragging the drawer |
 | `spring` | `boolean \| SpringConfig` | `false` | Enable velocity-preserving `requestAnimationFrame` spring physics (`{ stiffness, damping, mass }`) |
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
 | `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
-| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which drag closes (when `0` is in `snapPoints`) |
-| `backdrop` | `boolean` | `true` | Show backdrop overlay |
+| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a drag release (or a fast swipe toward the edge) closes the drawer. **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
+| `backdrop` | `boolean` | `modal` | Show backdrop overlay (`true` when `modal`, `false` when `modal={false}`) |
 | `onBackdropClick` | `() => void` | — | Custom backdrop click handler |
 | `closeOnBackdropClick` | `boolean` | `true` | Close drawer when backdrop is clicked |
-| `closeOnEscape` | `boolean` | `true` | Close drawer on `Escape` key |
+| `closeOnEscape` | `boolean` | `true` | Close drawer on `Escape` key (only the topmost open drawer reacts) |
 | `keyboardAware` | `boolean` | `true` | Resize with `window` / `visualViewport` (virtual keyboards) |
-| `lockScroll` | `boolean` | `true` | Lock `document.body.overflow` while mounted |
+| `lockScroll` | `boolean` | `modal` | Lock `document.body.overflow` while mounted (`true` when `modal`, `false` when `modal={false}`) |
 | `zIndex` | `number` | `1000` | Base z-index for backdrop (`zIndex`) and panel (`zIndex + 1`) |
-| `container` | `Element \| null` | — | Optional `createPortal` target container |
+| `container` | `Element \| null` | — (inline) | Optional `createPortal` target. When omitted the drawer renders inline — see [Portals & `position: fixed`](#portals--position-fixed) |
 | `className` | `string` | `''` | Additional CSS class for panel |
 | `style` | `CSSProperties` | `{}` | Inline styles for panel |
 | `handleClassName` | `string` | `''` | Additional CSS class for drag handle |
@@ -45,7 +48,7 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `backdropClassName` | `string` | `''` | Additional CSS class for backdrop |
 | `backdropStyle` | `CSSProperties` | `{}` | Inline styles for backdrop |
 | `onHeightChange` | `(size: number) => void` | — | Fired whenever drawer height/width (`px`) changes |
-| `onSnapPointChange` | `(snapPoint: number, index: number) => void` | — | Fired when drawer settles on a snap point |
+| `onSnapPointChange` | `(snapPoint: number, index: number) => void` | — | Fired when a drag release or `snapTo` settles on a snap point; `index` refers to your `snapPoints` array |
 | `onCloseComplete` | `() => void` | — | Fired after closing transition unmounts the drawer |
 | `aria-label` / `aria-labelledby` / `aria-describedby` | `string` | — | Standard dialog accessibility attributes |
 
@@ -90,9 +93,37 @@ export function SnapSheet() {
 | --- | --- | --- |
 | `open` | `boolean` | Current open state |
 | `setHeight(size)` | `(size: number) => void` | Imperatively set panel height (or width for `left`/`right`) in `px` |
-| `snapTo(index)` | `(index: number) => void` | Snap to `snapPoints[index]`; closes if snap value is `0` |
+| `snapTo(index)` | `(index: number) => void` | Snap to `snapPoints[index]` (your array as passed, even if unsorted); closes if snap value is `0`. Invalid/out-of-range indices are ignored |
 | `close()` | `() => void` | Trigger drawer close |
 | `element` | `HTMLDivElement \| null` | Underlying dialog DOM node |
+
+---
+
+## Controlled snap points (`activeSnapPoint`)
+
+Passing a finite number as `activeSnapPoint` makes the resting snap point fully controlled:
+
+- Drag releases and `snapTo(index)` call `onSnapPointChange(value, index)` and then settle onto whatever `activeSnapPoint` you render next. If you do not update the prop, the drawer springs back to the current value.
+- Changing the prop (including back to a value it had before a drag) always moves the drawer.
+- Swipe-to-dismiss and `snapTo` of a `0` snap still call `setOpen(false)`.
+- `null` / `undefined` keeps the drawer uncontrolled.
+
+```tsx
+const [snap, setSnap] = useState(0.5);
+<Drawer open={open} setOpen={setOpen} snapPoints={[0, 0.5, 1]} activeSnapPoint={snap} onSnapPointChange={(v) => setSnap(v)} />
+```
+
+---
+
+## Stacked drawers
+
+Open drawers are tracked in a module-level stack. `Escape` is handled only by the most recently opened drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost **modal** drawer traps `Tab`.
+
+---
+
+## Touch dragging
+
+Touch gestures are tracked with `touchstart` / `touchmove` / `touchend` / `touchcancel` only; `pointer*` events are ignored for them, so a `pointercancel` fired by the browser does not end a drag. While dragging, the non-passive `touchmove` listener calls `preventDefault()` so the page does not pan. The handle always has `touch-action: none`; with `nestedScroll={false}` the whole panel gets `touch-action: none` as well (override via `style`). With `nestedScroll` enabled the panel keeps native panning so inner lists can scroll.
 
 ---
 
@@ -144,11 +175,11 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 
 ## Accessibility & Reduced Motion
 
-- Renders with `role="dialog"`, `aria-modal="true"`, and `tabIndex={-1}`.
-- Moves focus into the dialog when opened and restores focus to the previously focused trigger element when closed.
-- Traps `Tab` / `Shift+Tab` inside focusable drawer children.
+- Renders with `role="dialog"` and `tabIndex={-1}`; `aria-modal="true"` is set only when `modal` is `true` (the default).
+- When `modal`, moves focus into the dialog when opened and restores focus to the previously focused element when closed (or unmounted while open).
+- When `modal`, traps `Tab` / `Shift+Tab` inside focusable drawer children.
 - Honors `prefers-reduced-motion: reduce` by setting transition duration to `0ms`.
-- Locks `document.body.style.overflow` while mounted (`lockScroll={true}`) and restores the prior overflow value on close/unmount.
+- Locks `document.body.style.overflow` while mounted (`lockScroll`, defaults to `modal`) and restores the prior overflow value on close/unmount (ref-counted across drawers).
 
 ---
 
@@ -157,3 +188,13 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 - Bundles include the `"use client";` directive banner for React Server Components.
 - Safe during server rendering (`renderToString` avoids `window` / `document` access during initial render).
 - Supports mounting into a custom DOM node via `container={document.getElementById('modal-root')}`.
+
+### Portals & `position: fixed`
+
+`container` defaults to *no portal*: the drawer renders inline where you place it. This is kept for backward compatibility (CSS scoping, SSR markup and DOM order would all change otherwise). Because the panel and backdrop use `position: fixed`, an ancestor with `transform`, `filter`, `perspective`, `contain: paint` or `will-change: transform` becomes their containing block and the drawer will be clipped/positioned relative to it. In that case portal it to the body after mount:
+
+```tsx
+const [mounted, setMounted] = useState(false);
+useEffect(() => setMounted(true), []);
+<Drawer container={mounted ? document.body : null} open={open} setOpen={setOpen}>…</Drawer>
+```

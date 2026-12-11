@@ -21,9 +21,18 @@ export interface DrawerProps {
   setOpen: (open: boolean) => void;
   /** Initial size percentage (1-100) when opened (default: 100) */
   verticalRatio?: number;
-  /** Snap points as fractions of viewport size (0 to 1) */
+  /**
+   * Snap points as fractions of viewport size (0 to 1). May be given in any order;
+   * indices passed to `snapTo(index)` and reported by `onSnapPointChange` always refer
+   * to this array as provided. Include `0` to enable swipe-to-dismiss.
+   */
   snapPoints?: number[];
-  /** Controlled snap point fraction (0 to 1) matching `snapPoints` */
+  /**
+   * Controlled snap point fraction (0 to 1) matching `snapPoints`. When a finite number is
+   * passed the drawer is fully controlled: drag releases and `snapTo` report the target via
+   * `onSnapPointChange` and then settle onto whatever `activeSnapPoint` you render next
+   * (snapping back if you keep the old value). `null`/`undefined` means uncontrolled.
+   */
   activeSnapPoint?: number | null;
   /** Uncontrolled initial snap point fraction (0 to 1); takes precedence over `verticalRatio` */
   defaultSnapPoint?: number;
@@ -55,11 +64,19 @@ export interface DrawerProps {
   dragHandle?: boolean;
   /** Lock document.body scroll while drawer is open (defaults to `modal`, which is `true`) */
   lockScroll?: boolean;
-  /** Fraction of viewport size below which dragging dismisses the drawer (default: 0.25) */
+  /**
+   * Fraction of viewport size below which dragging dismisses the drawer (default: 0.25).
+   * Only applies when `snapPoints` contains `0`; without a `0` snap point the drawer cannot
+   * be dismissed by dragging (fast swipes and this threshold are ignored).
+   */
   dismissThreshold?: number;
   /** Base z-index for backdrop and drawer panel (default: 1000) */
   zIndex?: number;
-  /** Optional portal container element (renders inline when omitted) */
+  /**
+   * Optional portal container element. When omitted the drawer renders inline, so a
+   * transformed / filtered / `contain`ed ancestor becomes the containing block for its
+   * `position: fixed` panel; pass `container={document.body}` (after mount) to avoid that.
+   */
   container?: Element | null;
   /** Additional CSS class for the drawer panel */
   className?: string;
@@ -75,27 +92,41 @@ export interface DrawerProps {
   backdropStyle?: CSSProperties;
   /** Called whenever drawer size (height or width in px) changes */
   onHeightChange?: (size: number) => void;
-  /** Called when dragging snaps to a snap point */
+  /**
+   * Called when a drag release or `snapTo` settles on a snap point. `index` refers to the
+   * caller's original `snapPoints` array (or the default snap points when none are valid).
+   */
   onSnapPointChange?: (snapPoint: number, index: number) => void;
   /** Called after the closing transition completes */
   onCloseComplete?: () => void;
   'aria-label'?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
-  /** @deprecated No longer needed; retained for backward compatibility */
+  /**
+   * @deprecated Inert: ignored by the component. Retained only so existing call sites keep
+   * type-checking; will be removed in the next major version.
+   */
   unstable_useFormStatus?: boolean;
-  /** @deprecated No longer needed; retained for backward compatibility */
+  /**
+   * @deprecated Inert: ignored by the component. Retained only so existing call sites keep
+   * type-checking; will be removed in the next major version.
+   */
   unstable_useFormState?: boolean;
 }
 
 export interface DrawerRef {
   open: boolean;
   setHeight: (size: number) => void;
+  /** Snap to `snapPoints[index]` (index into the array as provided, not a sorted copy) */
   snapTo: (index: number) => void;
   close: () => void;
   element: HTMLDivElement | null;
 }
 
+/**
+ * @deprecated Not used by the component or any of its APIs. Still exported for backward
+ * compatibility; will be removed in the next major version.
+ */
 export interface DrawerState {
   isOpen: boolean;
   currentHeight: number;
