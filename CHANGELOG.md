@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-13
+
 ### Fixed
 - **`"use client"` directive restored in the build output.** tsup's tree-shaking pass dropped the esbuild banner, so published bundles lacked the directive needed by the Next.js App Router. It is now prepended after the build.
 - **Touch drags cut short on mobile:** Touch-initiated gestures are now tracked exclusively through `touchmove` / `touchend` / `touchcancel`. Previously the browser's `pointermove` (dispatched before `touchmove`) locked the move channel to `pointer`, so `touchmove` never called `preventDefault()`, the page started panning and the resulting `pointercancel` ended the drag. `pointercancel` / `pointerup` / `mouseup` no longer end touch gestures; mouse gestures are unchanged.
