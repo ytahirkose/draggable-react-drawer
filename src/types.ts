@@ -1,7 +1,15 @@
 import type { CSSProperties, ReactNode } from 'react';
 
 export type DrawerPosition = 'bottom' | 'top' | 'left' | 'right';
+export type DrawerModalMode = boolean | 'trap-focus';
 export type SnapPoint = number;
+
+export interface NestedDrawerContextValue {
+  /** Nesting depth of the enclosing drawer (0 for root drawers, 1 for first nested child, etc.) */
+  depth: number;
+  /** Report the open subtree depth of a descendant drawer (0 when closed or unmounted) */
+  reportChildOpenDepth: (childId: number, subtreeDepth: number) => void;
+}
 
 export interface SpringConfig {
   /** Spring stiffness constant (default: 260) */
@@ -36,11 +44,19 @@ export interface DrawerProps {
   activeSnapPoint?: number | null;
   /** Uncontrolled initial snap point fraction (0 to 1); takes precedence over `verticalRatio` */
   defaultSnapPoint?: number;
-  /** Render as modal dialog with backdrop, scroll lock, focus trap, and `aria-modal` (default: true) */
-  modal?: boolean;
+  /**
+   * Controls dialog modality:
+   * - `true` (default): full modal dialog (`aria-modal="true"`, focus capture/restoration,
+   *   `Tab` trap, and defaults `backdrop` and `lockScroll` to `true`).
+   * - `'trap-focus'`: captures/restores focus and traps `Tab` inside the drawer without
+   *   setting `aria-modal` or defaulting `backdrop` / `lockScroll` to `true`.
+   * - `false`: non-modal panel (no `aria-modal`, no focus trap, defaults `backdrop` and
+   *   `lockScroll` to `false`).
+   */
+  modal?: DrawerModalMode;
   /** Open/close animation duration in milliseconds (default: 300) */
   animationDuration?: number;
-  /** Show backdrop overlay (defaults to `modal`, which is `true`) */
+  /** Show backdrop overlay (defaults to `modal === true`, which is `true`) */
   backdrop?: boolean;
   /** Custom backdrop click handler */
   onBackdropClick?: () => void;
@@ -62,15 +78,27 @@ export interface DrawerProps {
   showHandle?: boolean;
   /** Ergonomic alias for `showHandle`; overrides `showHandle` when provided */
   dragHandle?: boolean;
-  /** Lock document.body scroll while drawer is open (defaults to `modal`, which is `true`) */
+  /** Lock document.body scroll while drawer is open (defaults to `modal === true`, which is `true`) */
   lockScroll?: boolean;
+  /**
+   * Scale, translate, and round the corners of the background app wrapper (iOS-style)
+   * while the drawer is open or dragging (default: `false`).
+   * Respects `prefers-reduced-motion: reduce` and restores inline styles cleanly
+   * across stacked drawers via ref-counting.
+   */
+  shouldScaleBackground?: boolean;
+  /**
+   * CSS selector matching the background wrapper element(s) scaled when
+   * `shouldScaleBackground` is `true` (default: `'[data-drawer-wrapper]'`).
+   */
+  backgroundScaleTarget?: string;
   /**
    * Fraction of viewport size below which dragging dismisses the drawer (default: 0.25).
    * Only applies when `snapPoints` contains `0`; without a `0` snap point the drawer cannot
    * be dismissed by dragging (fast swipes and this threshold are ignored).
    */
   dismissThreshold?: number;
-  /** Base z-index for backdrop and drawer panel (default: 1000) */
+  /** Base z-index for backdrop and drawer panel (default: 1000; nested drawers increment by +10 per level when omitted) */
   zIndex?: number;
   /**
    * Optional portal container element. When omitted the drawer renders inline, so a

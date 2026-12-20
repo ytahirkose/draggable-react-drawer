@@ -1774,4 +1774,784 @@ describe('Drawer Component', () => {
       expect(onSnapPointChange).toHaveBeenCalledWith(0.25, 0);
     });
   });
+
+  describe('v2.5 audit fixes', () => {
+    it('traps Shift+Tab from the dialog element itself and skips hidden/inert/aria-hidden inputs', () => {
+      render(
+        <Drawer open={true} setOpen={jest.fn()} aria-label="Trap Audit">
+          <input type="hidden" name="token" value="secret" />
+          <div aria-hidden="true">
+            <button data-testid="hidden-aria">Aria Hidden</button>
+          </div>
+          <button hidden data-testid="hidden-attr">Hidden Attr</button>
+          <button data-testid="first-visible">First</button>
+          <button data-testid="last-visible">Last</button>
+          <input type="hidden" name="csrf" value="abc" />
+        </Drawer>
+      );
+
+      const dialog = screen.getByRole('dialog');
+      expect(document.activeElement).toBe(dialog);
+
+      // Shift+Tab from dialog panel itself must wrap to last visible button
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(screen.getByTestId('last-visible'));
+
+      // Tab from last visible must wrap to first visible (skipping hidden inputs)
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(screen.getByTestId('first-visible'));
+
+      // Focus escaping outside panel gets pulled back on Tab / Shift+Tab
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(screen.getByTestId('first-visible'));
+      outside.focus();
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(screen.getByTestId('last-visible'));
+      outside.remove();
+    });
+
+    it('ends an active mouse drag cleanly on window blur and document visibilitychange hidden', () => {
+      render(
+        <Drawer open={true} setOpen={jest.fn()} verticalRatio={50}>
+          <div>Blur Drag</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+      const handle = screen.getByTestId('drawer-handle');
+
+      fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+      expect(dialog).toHaveAttribute('data-dragging', 'true');
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      expect(dialog).toHaveAttribute('data-dragging', 'false');
+
+      // Also test visibilitychange -> hidden
+      const origVis = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      try {
+        fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+        expect(dialog).toHaveAttribute('data-dragging', 'true');
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        expect(dialog).toHaveAttribute('data-dragging', 'false');
+      } finally {
+        if (origVis) {
+          Object.defineProperty(document, 'visibilityState', origVis);
+        } else {
+          delete (document as { visibilityState?: string }).visibilityState;
+        }
+      }
+    });
+
+    it('sanitizes non-finite animationDuration, dismissThreshold, zIndex, setHeight, and empty/NaN snapPoints', () => {
+      const ref = React.createRef<DrawerRef>();
+      const setOpen = jest.fn();
+      render(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={setOpen}
+          verticalRatio={50}
+          animationDuration={Number.NaN}
+          dismissThreshold={Number.POSITIVE_INFINITY}
+          zIndex={Number.NaN}
+          snapPoints={[Number.NaN, Number.POSITIVE_INFINITY]}
+        >
+          <div>Sanitized</div>
+        </Drawer>
+      );
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveStyle('height: 400px');
+      expect(dialog).toHaveStyle('transition: height 300ms ease-in-out');
+      expect(dialog).toHaveStyle('z-index: 1001');
+
+      act(() => {
+        ref.current?.setHeight(Number.NaN);
+        ref.current?.setHeight(Number.POSITIVE_INFINITY);
+      });
+      expect(dialog).toHaveStyle('height: 400px');
+
+      // dismissThreshold Infinity sanitizes to 0.25, so dragging to 50% does not dismiss
+      fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 410 });
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      fireEvent.mouseUp(window);
+      expect(setOpen).not.toHaveBeenCalled();
+    });
+
+    it('cancels stale open rAF when snapTo is invoked immediately and avoids unmount race on rapid spring reopen', () => {
+      const ref = React.createRef<DrawerRef>();
+      const onCloseComplete = jest.fn();
+      const { rerender } = render(
+        <Drawer
+          ref={ref}
+          open={false}
+          setOpen={jest.fn()}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={true}
+          onCloseComplete={onCloseComplete}
+        >
+          <div>Race Test</div>
+        </Drawer>
+      );
+
+      // Open and immediately snapTo(3) before initial open rAF executes
+      rerender(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={jest.fn()}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={true}
+          onCloseComplete={onCloseComplete}
+        >
+          <div>Race Test</div>
+        </Drawer>
+      );
+      act(() => {
+        ref.current?.snapTo(3); // 0.75 * 800 = 600px
+      });
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(screen.getByRole('dialog')).toHaveStyle('height: 600px');
+
+      // Rapid close -> reopen mid-spring must NOT unmount the drawer
+      rerender(
+        <Drawer
+          ref={ref}
+          open={false}
+          setOpen={jest.fn()}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={true}
+          onCloseComplete={onCloseComplete}
+        >
+          <div>Race Test</div>
+        </Drawer>
+      );
+      act(() => {
+        jest.advanceTimersByTime(40);
+      });
+      rerender(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={jest.fn()}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          spring={true}
+          onCloseComplete={onCloseComplete}
+        >
+          <div>Race Test</div>
+        </Drawer>
+      );
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(onCloseComplete).not.toHaveBeenCalled();
+    });
+
+    it('sets pointer-events: none during exit animation and ignores matchMedia returning undefined', () => {
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockReturnValue(undefined)
+      });
+      try {
+        const { rerender } = render(
+          <Drawer open={true} setOpen={jest.fn()} animationDuration={300}>
+            <div>Exiting</div>
+          </Drawer>
+        );
+        const dialog = screen.getByRole('dialog');
+        const backdrop = document.querySelector('.draggable-react-drawer-backdrop') as HTMLElement;
+        expect(dialog).toHaveAttribute('data-state', 'open');
+
+        rerender(
+          <Drawer open={false} setOpen={jest.fn()} animationDuration={300}>
+            <div>Exiting</div>
+          </Drawer>
+        );
+        expect(dialog).toHaveAttribute('data-state', 'closed');
+        expect(dialog).toHaveStyle('pointer-events: none');
+        expect(backdrop).toHaveAttribute('data-state', 'closed');
+        expect(backdrop).toHaveStyle('pointer-events: none');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          value: origMatchMedia
+        });
+      }
+    });
+
+    it('does not initiate drag from contenteditable or summary elements', () => {
+      const onHeightChange = jest.fn();
+      render(
+        <Drawer open={true} setOpen={jest.fn()} verticalRatio={50} onHeightChange={onHeightChange}>
+          <div data-testid="editor" contentEditable={true} suppressContentEditableWarning={true}>
+            Editable
+          </div>
+          <details>
+            <summary data-testid="summary">Toggle</summary>
+            <p>Body</p>
+          </details>
+        </Drawer>
+      );
+      onHeightChange.mockClear();
+
+      fireEvent.mouseDown(screen.getByTestId('editor'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 600 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+
+      fireEvent.mouseDown(screen.getByTestId('summary'), { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 600 });
+      fireEvent.mouseUp(window);
+      expect(onHeightChange).not.toHaveBeenCalled();
+    });
+
+    it('resets focus-restore tracking if modal toggles from true to false before closing', () => {
+      const trigger = document.createElement('button');
+      document.body.appendChild(trigger);
+      trigger.focus();
+
+      const { rerender } = render(
+        <Drawer open={true} setOpen={jest.fn()} modal={true}>
+          <div>Dynamic Modal</div>
+        </Drawer>
+      );
+      expect(document.activeElement).toBe(screen.getByRole('dialog'));
+
+      rerender(
+        <Drawer open={true} setOpen={jest.fn()} modal={false}>
+          <div>Dynamic Modal</div>
+        </Drawer>
+      );
+      rerender(
+        <Drawer open={false} setOpen={jest.fn()} modal={false}>
+          <div>Dynamic Modal</div>
+        </Drawer>
+      );
+      expect(document.activeElement).toBe(trigger);
+
+      act(() => {
+        jest.advanceTimersByTime(350);
+      });
+      rerender(
+        <Drawer open={true} setOpen={jest.fn()} modal={true}>
+          <div>Dynamic Modal</div>
+        </Drawer>
+      );
+      expect(document.activeElement).toBe(screen.getByRole('dialog'));
+      trigger.remove();
+    });
+  });
+
+  describe('nested drawers coordination', () => {
+    it('coordinates 2- and 3-level nested drawers: data-nested-open, depth transform, z-index, drag yield, Escape priority, and cleanup', () => {
+      const rootSetOpen = jest.fn();
+      const childSetOpen = jest.fn();
+      const grandSetOpen = jest.fn();
+      const rootHeightChange = jest.fn();
+
+      const { rerender } = render(
+        <Drawer
+          open={true}
+          setOpen={rootSetOpen}
+          position="bottom"
+          verticalRatio={75}
+          onHeightChange={rootHeightChange}
+          aria-label="Root Drawer"
+        >
+          <div>
+            <span>Root</span>
+            <Drawer
+              open={false}
+              setOpen={childSetOpen}
+              position="bottom"
+              verticalRatio={50}
+              aria-label="Child Drawer"
+            >
+              <div>
+                <span>Child</span>
+                <Drawer
+                  open={false}
+                  setOpen={grandSetOpen}
+                  position="bottom"
+                  verticalRatio={25}
+                  aria-label="Grandchild Drawer"
+                >
+                  <span>Grandchild</span>
+                </Drawer>
+              </div>
+            </Drawer>
+          </div>
+        </Drawer>
+      );
+
+      const rootDialog = screen.getByLabelText('Root Drawer');
+      expect(rootDialog).toHaveAttribute('data-nested-open', 'false');
+      expect(rootDialog.style.transform).toBe('');
+      expect(rootDialog).toHaveStyle('z-index: 1001');
+
+      // Open Child (2nd level)
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={rootSetOpen}
+          position="bottom"
+          verticalRatio={75}
+          onHeightChange={rootHeightChange}
+          aria-label="Root Drawer"
+        >
+          <div>
+            <span>Root</span>
+            <Drawer
+              open={true}
+              setOpen={childSetOpen}
+              position="bottom"
+              verticalRatio={50}
+              aria-label="Child Drawer"
+            >
+              <div>
+                <span>Child</span>
+                <Drawer
+                  open={false}
+                  setOpen={grandSetOpen}
+                  position="bottom"
+                  verticalRatio={25}
+                  aria-label="Grandchild Drawer"
+                >
+                  <span>Grandchild</span>
+                </Drawer>
+              </div>
+            </Drawer>
+          </div>
+        </Drawer>
+      );
+
+      const childDialog = screen.getByLabelText('Child Drawer');
+      expect(rootDialog).toHaveAttribute('data-nested-open', 'true');
+      expect(rootDialog.style.transform).toBe('translate3d(0, -14px, 0) scale(0.9600)');
+      expect(rootDialog.style.transformOrigin).toBe('top center');
+      expect(childDialog).toHaveAttribute('data-nested-open', 'false');
+      expect(childDialog.style.transform).toBe('');
+      expect(childDialog).toHaveStyle('z-index: 1011');
+
+      // Flush child open rAF so child settles at 50% (400px) before dragging
+      act(() => {
+        jest.advanceTimersByTime(20);
+      });
+
+      // Root yields drag while child is open
+      rootHeightChange.mockClear();
+      const handles = screen.getAllByTestId('drawer-handle');
+      fireEvent.mouseDown(handles[0], { button: 0, clientY: 200 });
+      fireEvent.mouseMove(window, { clientY: 500 });
+      fireEvent.mouseUp(window);
+      expect(rootHeightChange).not.toHaveBeenCalled();
+
+      // Dragging child handle up (400px -> 500px) must NOT bubble/drag root or dismiss child
+      fireEvent.mouseDown(handles[1], { button: 0, clientY: 400 });
+      fireEvent.mouseMove(window, { clientY: 300 });
+      fireEvent.mouseUp(window);
+      expect(rootHeightChange).not.toHaveBeenCalled();
+      expect(childSetOpen).not.toHaveBeenCalled();
+
+      // Open Grandchild (3rd level)
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={rootSetOpen}
+          position="bottom"
+          verticalRatio={75}
+          onHeightChange={rootHeightChange}
+          aria-label="Root Drawer"
+        >
+          <div>
+            <span>Root</span>
+            <Drawer
+              open={true}
+              setOpen={childSetOpen}
+              position="bottom"
+              verticalRatio={50}
+              aria-label="Child Drawer"
+            >
+              <div>
+                <span>Child</span>
+                <Drawer
+                  open={true}
+                  setOpen={grandSetOpen}
+                  position="bottom"
+                  verticalRatio={25}
+                  aria-label="Grandchild Drawer"
+                >
+                  <span>Grandchild</span>
+                </Drawer>
+              </div>
+            </Drawer>
+          </div>
+        </Drawer>
+      );
+
+      const grandDialog = screen.getByLabelText('Grandchild Drawer');
+      expect(rootDialog.style.transform).toBe('translate3d(0, -28px, 0) scale(0.9200)');
+      expect(childDialog).toHaveAttribute('data-nested-open', 'true');
+      expect(childDialog.style.transform).toBe('translate3d(0, -14px, 0) scale(0.9600)');
+      expect(grandDialog).toHaveAttribute('data-nested-open', 'false');
+      expect(grandDialog).toHaveStyle('z-index: 1021');
+
+      // Escape closes ONLY grandchild
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(grandSetOpen).toHaveBeenCalledWith(false);
+      expect(childSetOpen).not.toHaveBeenCalled();
+      expect(rootSetOpen).not.toHaveBeenCalled();
+
+      // Close both child and grandchild (simulate abrupt unmount of child subtree)
+      rerender(
+        <Drawer
+          open={true}
+          setOpen={rootSetOpen}
+          position="bottom"
+          verticalRatio={75}
+          onHeightChange={rootHeightChange}
+          aria-label="Root Drawer"
+        >
+          <div>Only Root</div>
+        </Drawer>
+      );
+
+      expect(rootDialog).toHaveAttribute('data-nested-open', 'false');
+      expect(rootDialog.style.transform).toBe('');
+      expect(document.body.style.overflow).toBe('hidden');
+    });
+
+    it('gives Escape priority to nested child even when root and child mount open simultaneously', () => {
+      const rootSetOpen = jest.fn();
+      const childSetOpen = jest.fn();
+      render(
+        <Drawer open={true} setOpen={rootSetOpen} aria-label="Root">
+          <Drawer open={true} setOpen={childSetOpen} aria-label="Child">
+            <div>Nested</div>
+          </Drawer>
+        </Drawer>
+      );
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(childSetOpen).toHaveBeenCalledWith(false);
+      expect(rootSetOpen).not.toHaveBeenCalled();
+    });
+
+    it('omits parent depth transform under prefers-reduced-motion while keeping data-nested-open', () => {
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockReturnValue({
+          matches: true,
+          media: '(prefers-reduced-motion: reduce)',
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          dispatchEvent: jest.fn()
+        })
+      });
+      try {
+        render(
+          <Drawer open={true} setOpen={jest.fn()} aria-label="Root Reduced">
+            <Drawer open={true} setOpen={jest.fn()} aria-label="Child Reduced">
+              <div>Reduced</div>
+            </Drawer>
+          </Drawer>
+        );
+        const rootDialog = screen.getByLabelText('Root Reduced');
+        expect(rootDialog).toHaveAttribute('data-nested-open', 'true');
+        expect(rootDialog.style.transform).toBe('');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          value: origMatchMedia
+        });
+      }
+    });
+
+    it('stops nested backdrop click propagation so outer backdrop handler is not invoked', () => {
+      const rootBackdrop = jest.fn();
+      const childBackdrop = jest.fn();
+      render(
+        <Drawer open={true} setOpen={jest.fn()} onBackdropClick={rootBackdrop} aria-label="Root">
+          <Drawer open={true} setOpen={jest.fn()} onBackdropClick={childBackdrop} aria-label="Child">
+            <div>Child</div>
+          </Drawer>
+        </Drawer>
+      );
+      const backdrops = document.querySelectorAll('.draggable-react-drawer-backdrop');
+      fireEvent.click(backdrops[1]);
+      expect(childBackdrop).toHaveBeenCalledTimes(1);
+      expect(rootBackdrop).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('shouldScaleBackground', () => {
+    it('scales and restores [data-drawer-wrapper] cleanly without clobbering existing inline styles', () => {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-drawer-wrapper', '');
+      wrapper.style.transform = 'translateX(10px)';
+      wrapper.style.borderRadius = '4px';
+      wrapper.style.overflow = 'auto';
+      wrapper.style.transition = 'opacity 150ms linear';
+      document.body.appendChild(wrapper);
+
+      try {
+        const { rerender, unmount } = render(
+          <Drawer open={false} setOpen={jest.fn()} shouldScaleBackground={true} animationDuration={250}>
+            <div>Scale Sheet</div>
+          </Drawer>
+        );
+        expect(wrapper.style.transform).toBe('translateX(10px)');
+
+        rerender(
+          <Drawer open={true} setOpen={jest.fn()} shouldScaleBackground={true} animationDuration={250}>
+            <div>Scale Sheet</div>
+          </Drawer>
+        );
+        expect(wrapper.style.transform).toBe('translate3d(0, 8.00px, 0) scale(0.9400)');
+        expect(wrapper.style.borderRadius).toBe('8.00px');
+        expect(wrapper.style.transformOrigin).toBe('top center');
+
+        // Close and wait for transition restore
+        rerender(
+          <Drawer open={false} setOpen={jest.fn()} shouldScaleBackground={true} animationDuration={250}>
+            <div>Scale Sheet</div>
+          </Drawer>
+        );
+        act(() => {
+          jest.advanceTimersByTime(260);
+        });
+        expect(wrapper.style.transform).toBe('translateX(10px)');
+        expect(wrapper.style.borderRadius).toBe('4px');
+        expect(wrapper.style.overflow).toBe('auto');
+        expect(wrapper.style.transition).toBe('opacity 150ms linear');
+
+        // Reopen and unmount abruptly -> synchronous restore
+        rerender(
+          <Drawer open={true} setOpen={jest.fn()} shouldScaleBackground={true} animationDuration={250}>
+            <div>Scale Sheet</div>
+          </Drawer>
+        );
+        expect(wrapper.style.transform).toBe('translate3d(0, 8.00px, 0) scale(0.9400)');
+        unmount();
+        expect(wrapper.style.transform).toBe('translateX(10px)');
+        expect(wrapper.style.borderRadius).toBe('4px');
+        expect(wrapper.style.overflow).toBe('auto');
+        expect(wrapper.style.transition).toBe('opacity 150ms linear');
+      } finally {
+        wrapper.remove();
+      }
+    });
+
+    it('scales proportionally during drag, ref-counts stacked drawers, and ignores invalid selectors', () => {
+      const target = document.createElement('div');
+      target.id = 'custom-scale-root';
+      document.body.appendChild(target);
+
+      try {
+        const first = render(
+          <Drawer
+            open={true}
+            setOpen={jest.fn()}
+            verticalRatio={50}
+            shouldScaleBackground={true}
+            backgroundScaleTarget="#custom-scale-root"
+            animationDuration={200}
+          >
+            <div>First</div>
+          </Drawer>
+        );
+        expect(target.style.transform).toBe('translate3d(0, 8.00px, 0) scale(0.9400)');
+
+        const second = render(
+          <Drawer
+            open={true}
+            setOpen={jest.fn()}
+            verticalRatio={50}
+            shouldScaleBackground={true}
+            backgroundScaleTarget="#custom-scale-root"
+            animationDuration={200}
+          >
+            <div>Second</div>
+          </Drawer>
+        );
+
+        // Unmounting second must keep target scaled for first
+        second.unmount();
+        expect(target.style.transform).toBe('translate3d(0, 8.00px, 0) scale(0.9400)');
+
+        // Dragging first down from 400px to 200px sets progress to 0.5
+        const handle = screen.getByTestId('drawer-handle');
+        fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+        fireEvent.mouseMove(window, { clientY: 600 });
+        expect(target.style.transition).toBe('none');
+        expect(target.style.transform).toBe('translate3d(0, 4.00px, 0) scale(0.9700)');
+        fireEvent.mouseUp(window);
+
+        first.unmount();
+        expect(target.style.transform).toBe('');
+
+        // Invalid selector must not throw
+        expect(() =>
+          render(
+            <Drawer
+              open={true}
+              setOpen={jest.fn()}
+              shouldScaleBackground={true}
+              backgroundScaleTarget="[[[invalid"
+            >
+              <div>Safe</div>
+            </Drawer>
+          )
+        ).not.toThrow();
+      } finally {
+        target.remove();
+      }
+    });
+
+    it('does not scale background under prefers-reduced-motion', () => {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-drawer-wrapper', '');
+      document.body.appendChild(wrapper);
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockReturnValue({
+          matches: true,
+          media: '(prefers-reduced-motion: reduce)',
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          dispatchEvent: jest.fn()
+        })
+      });
+      try {
+        render(
+          <Drawer open={true} setOpen={jest.fn()} shouldScaleBackground={true}>
+            <div>No Motion Scale</div>
+          </Drawer>
+        );
+        expect(wrapper.style.transform).toBe('');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          value: origMatchMedia
+        });
+        wrapper.remove();
+      }
+    });
+  });
+
+  describe('modal="trap-focus" and Tailwind data-* attributes', () => {
+    it('supports modal="trap-focus": traps focus without aria-modal, backdrop, or body scroll lock', () => {
+      function Harness() {
+        const [open, setOpen] = React.useState(false);
+        return (
+          <div>
+            <button data-testid="tf-trigger" onClick={() => setOpen(true)}>
+              Open
+            </button>
+            <Drawer open={open} setOpen={setOpen} modal="trap-focus" aria-label="Trap Focus Only">
+              <button data-testid="tf-first">First</button>
+              <button data-testid="tf-last" onClick={() => setOpen(false)}>
+                Close
+              </button>
+            </Drawer>
+          </div>
+        );
+      }
+
+      render(<Harness />);
+      const trigger = screen.getByTestId('tf-trigger');
+      trigger.focus();
+      fireEvent.click(trigger);
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).not.toHaveAttribute('aria-modal');
+      expect(document.querySelector('.draggable-react-drawer-backdrop')).not.toBeInTheDocument();
+      expect(document.body.style.overflow).toBe('');
+      expect(document.activeElement).toBe(dialog);
+
+      const first = screen.getByTestId('tf-first');
+      const last = screen.getByTestId('tf-last');
+      last.focus();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(last);
+
+      fireEvent.click(last);
+      expect(document.activeElement).toBe(trigger);
+    });
+
+    it('exposes consistent data-* attributes for Tailwind styling', () => {
+      const ref = React.createRef<DrawerRef>();
+      render(
+        <Drawer
+          ref={ref}
+          open={true}
+          setOpen={jest.fn()}
+          position="bottom"
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 1]}
+        >
+          <div>Data Attrs</div>
+        </Drawer>
+      );
+
+      const dialog = screen.getByRole('dialog');
+      const backdrop = document.querySelector('.draggable-react-drawer-backdrop') as HTMLElement;
+      const handle = screen.getByTestId('drawer-handle');
+
+      expect(dialog).toHaveAttribute('data-state', 'open');
+      expect(dialog).toHaveAttribute('data-dragging', 'false');
+      expect(dialog).toHaveAttribute('data-expanded', 'false');
+      expect(dialog).toHaveAttribute('data-position', 'bottom');
+      expect(dialog).toHaveAttribute('data-snap-index', '2');
+      expect(dialog).toHaveAttribute('data-nested-open', 'false');
+
+      expect(backdrop).toHaveAttribute('data-state', 'open');
+      expect(backdrop).toHaveAttribute('data-dragging', 'false');
+      expect(backdrop).toHaveAttribute('data-position', 'bottom');
+
+      expect(handle).toHaveAttribute('data-state', 'open');
+      expect(handle).toHaveAttribute('data-dragging', 'false');
+      expect(handle).toHaveAttribute('data-position', 'bottom');
+      expect(handle).toHaveAttribute('aria-hidden', 'true');
+
+      // Snap to max (index 3 = 1.0) -> data-expanded="true", data-snap-index="3"
+      act(() => {
+        ref.current?.snapTo(3);
+      });
+      expect(dialog).toHaveAttribute('data-expanded', 'true');
+      expect(dialog).toHaveAttribute('data-snap-index', '3');
+
+      // Drag updates data-dragging="true"
+      fireEvent.mouseDown(handle, { button: 0, clientY: 100 });
+      expect(dialog).toHaveAttribute('data-dragging', 'true');
+      expect(backdrop).toHaveAttribute('data-dragging', 'true');
+      expect(handle).toHaveAttribute('data-dragging', 'true');
+      fireEvent.mouseUp(window);
+      expect(dialog).toHaveAttribute('data-dragging', 'false');
+    });
+  });
 });

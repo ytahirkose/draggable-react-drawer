@@ -1,0 +1,128 @@
+# draggable-react-drawer
+
+> Standalone, zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with multi-edge positioning (`bottom`, `top`, `left`, `right`), snap points, nested scroll handoff, velocity-preserving spring physics, nested drawer coordination, iOS-style background scaling, `modal="trap-focus"`, Tailwind `data-*` attributes, and SSR / Next.js App Router support.
+
+Package version: `2.5.0`
+Runtime dependencies: `0` (peer dependencies: `react >= 18`, `react-dom >= 18`)
+Repository: https://github.com/ytahirkose/draggable-react-drawer
+Live demo: https://ytahirkose.github.io/draggable-react-drawer/
+Full guide: https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md
+
+## Install
+
+```bash
+npm install draggable-react-drawer
+```
+
+## Exports
+
+- `Drawer` (named and default export) — main forwardRef component
+- `NestedDrawerContext` — React context coordinating nested drawers (used automatically by `Drawer`)
+- Types: `DrawerProps`, `DrawerRef`, `DrawerPosition`, `DrawerModalMode`, `SpringConfig`, `SnapPoint`, `NestedDrawerContextValue` (`DrawerState` deprecated)
+
+## Key Props
+
+- `open: boolean` (required) — visibility state
+- `setOpen: (open: boolean) => void` (required) — state updater
+- `children: ReactNode` (required) — drawer body
+- `position?: 'bottom' | 'top' | 'left' | 'right'` (default: `'bottom'`)
+- `verticalRatio?: number` (default: `100`) — initial size percentage (`1`–`100`)
+- `snapPoints?: number[]` (default: `[0, 0.25, 0.5, 0.75, 1]`) — fractions in any order; include `0` to enable swipe-to-dismiss; indices always match caller array
+- `activeSnapPoint?: number | null` — controlled snap fraction (`0`–`1`)
+- `defaultSnapPoint?: number` — uncontrolled initial snap fraction (overrides `verticalRatio`)
+- `modal?: boolean | 'trap-focus'` (default: `true`)
+  - `true`: `aria-modal="true"`, focus capture/restoration, `Tab` trap, defaults `backdrop` & `lockScroll` to `true`
+  - `'trap-focus'`: focus capture/restoration & `Tab` trap without `aria-modal` or default `backdrop` / `lockScroll`
+  - `false`: non-modal panel
+- `nestedScroll?: boolean` (default: `true`) — hand off nested scrollable containers at edge boundaries before dragging
+- `spring?: boolean | { stiffness?: number; damping?: number; mass?: number }` (default: `false`) — velocity-preserving `rAF` spring solver
+- `shouldScaleBackground?: boolean` (default: `false`) — ref-counted iOS-style scale/translate/border-radius on background wrapper
+- `backgroundScaleTarget?: string` (default: `'[data-drawer-wrapper]'`) — CSS selector for background scaling target
+- `draggable?: boolean` (default: `true`)
+- `dragHandle?: boolean` / `showHandle?: boolean` (default: `true`)
+- `backdrop?: boolean` (defaults to `modal === true`)
+- `lockScroll?: boolean` (defaults to `modal === true`)
+- `dismissThreshold?: number` (default: `0.25`) — only applies when `0` is in `snapPoints`
+- `closeOnBackdropClick?: boolean` (default: `true`)
+- `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only
+- `keyboardAware?: boolean` (default: `true`) — adapts to `window` / `visualViewport` resize
+- `animationDuration?: number` (default: `300`)
+- `zIndex?: number` (default: `1000`, nested drawers auto-increment by `+10` per depth when omitted)
+- `container?: Element | null` — optional `createPortal` target (recommended `document.body` after mount for nested drawers or transformed ancestors)
+- `onHeightChange?: (size: number) => void`
+- `onSnapPointChange?: (snapPoint: number, index: number) => void`
+- `onCloseComplete?: () => void`
+
+## Imperative Ref (`DrawerRef`)
+
+- `open: boolean`
+- `setHeight(size: number): void`
+- `snapTo(index: number): void` — uses original `snapPoints` array index
+- `close(): void`
+- `element: HTMLDivElement | null`
+
+## Tailwind `data-*` State Attributes
+
+- Panel: `data-state="open|closed"`, `data-dragging="true|false"`, `data-expanded="true|false"`, `data-position="bottom|top|left|right"`, `data-snap-index="<index>"` (when aligned to a snap point), `data-nested-open="true|false"`
+- Backdrop & handle: `data-state`, `data-dragging`, `data-position`
+
+## Recipes
+
+### Bottom sheet with iOS background scaling and spring physics
+
+```tsx
+import { useState, useEffect } from 'react';
+import { Drawer } from 'draggable-react-drawer';
+
+export function App() {
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  return (
+    <div data-drawer-wrapper="">
+      <button onClick={() => setOpen(true)}>Open</button>
+      <Drawer
+        open={open}
+        setOpen={setOpen}
+        container={mounted ? document.body : null}
+        shouldScaleBackground
+        snapPoints={[0, 0.35, 0.7, 1]}
+        spring={{ stiffness: 260, damping: 24, mass: 1 }}
+        aria-label="Details"
+      >
+        <div className="p-4">Sheet content</div>
+      </Drawer>
+    </div>
+  );
+}
+```
+
+### Nested drawers (automatic coordination)
+
+```tsx
+<Drawer open={parentOpen} setOpen={setParentOpen} container={mounted ? document.body : null} aria-label="Parent">
+  <button onClick={() => setChildOpen(true)}>Open Nested</button>
+  <Drawer open={childOpen} setOpen={setChildOpen} container={mounted ? document.body : null} aria-label="Child">
+    <p>Automatically scales parent, sets data-nested-open="true", yields drag & Escape.</p>
+  </Drawer>
+</Drawer>
+```
+
+### Focus-trapped drawer without blocking backdrop
+
+```tsx
+<Drawer open={open} setOpen={setOpen} modal="trap-focus" aria-label="Inspector">
+  <button onClick={() => setOpen(false)}>Close</button>
+</Drawer>
+```
+
+### shadcn/ui Registry Block
+
+Copy or install `registry/draggable-drawer.json` from the package/repo for a Tailwind-styled `DraggableDrawer` wrapper.
+
+## Critical Caveats
+
+- Pass `container={mounted ? document.body : null}` when an ancestor uses `transform`/`filter`/`contain` or when nesting transformed drawers.
+- Swipe-to-dismiss requires `0` inside `snapPoints`; omit `0` for persistent non-dismissable sheets.
+- Bundles include `"use client";` at byte 0 for Next.js App Router compatibility.

@@ -6,17 +6,34 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-3178c6)](https://www.typescriptlang.org/)
 
-Zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with nested scroll handoff, velocity-preserving spring physics, multi-edge positioning, snap points, focus trapping, and SSR support.
+Zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with nested drawer coordination, iOS-style background scaling, nested scroll handoff, velocity-preserving spring physics, multi-edge positioning, snap points, `modal="trap-focus"`, Tailwind `data-*` attributes, and SSR support.
 
-**[Live Demo →](https://ytahirkose.github.io/draggable-react-drawer/)** · **[Full Guide →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)**
+**[Live Demo →](https://ytahirkose.github.io/draggable-react-drawer/)** · **[Full Guide →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/llms.txt)**
 
 ## Features
 
+- **Nested drawers (`NestedDrawerContext`)** — Automatic 2+ level coordination: sets `data-nested-open="true"`, applies reversible parent depth scale/offset (reduced-motion safe), and yields drag, `Escape`, `Tab` trap, and ref-counted scroll lock to the topmost open drawer
+- **iOS-style background scaling** — Opt-in `shouldScaleBackground` + `backgroundScaleTarget` (default `'[data-drawer-wrapper]'`) with ref-counted inline-style snapshot & restore across stacked drawers
 - **Nested scroll handoff** — Scrollable lists scroll cleanly until reaching their edge (`scrollTop <= 0`, symmetric for all edges)
 - **Spring physics animation** — Optional `spring` (`stiffness`, `damping`, `mass`) preserves release velocity on `requestAnimationFrame`
 - **Multi-position & ref API** — `bottom`, `top`, `left`, `right` plus `snapTo(index)`, `setHeight(px)`, `close()`
-- **Accessible by default** — `role="dialog"`, focus trap & restoration, `Escape` dismiss, reduced-motion fallback
-- **Zero runtime dependencies** — React 18/19 & SSR safe with `"use client"` banner and portal `container`
+- **Flexible modality & Tailwind `data-*` hooks** — `modal?: boolean | 'trap-focus'`, zero-JS `data-*` attributes, and a ready-to-use `registry/draggable-drawer.json` shadcn block
+- **Zero runtime dependencies** — React 18/19 & SSR safe with `"use client"` at byte 0 and zero Node-only declaration leaks
+
+## Comparison vs `vaul`
+
+| Feature | `draggable-react-drawer` v2.5 | `vaul` |
+| --- | --- | --- |
+| Runtime dependencies | **0** (standalone) | `@radix-ui/react-dialog` |
+| All 4 edges (`bottom`/`top`/`left`/`right`) | Yes | Yes |
+| Nested drawers (2+ levels, depth scale) | Yes (automatic context) | Yes |
+| iOS background scaling | Yes (ref-counted restore) | Yes |
+| Nested scroll edge handoff | Yes (all 4 axes) | Partial / handle-oriented |
+| Velocity-preserving Euler spring (`rAF`) | Yes (`SpringConfig`) | CSS cubic-bezier |
+| `modal="trap-focus"` | Yes | `modal` boolean only |
+| Imperative `ref` (`snapTo`, `setHeight`, `close`) | Yes | Controlled props |
+| Zero-JS Tailwind `data-*` attributes | Yes | Partial (`data-state`) |
+| `llms.txt` / Agent skill / shadcn registry | Yes | No |
 
 ## Install
 
@@ -27,29 +44,79 @@ npm install draggable-react-drawer
 ## Quick Start
 
 ```tsx
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Drawer } from 'draggable-react-drawer';
 
 export function App() {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   return (
-    <>
+    <div data-drawer-wrapper="">
       <button onClick={() => setOpen(true)}>Open Drawer</button>
       <Drawer
         open={open}
         setOpen={setOpen}
+        container={mounted ? document.body : null}
         position="bottom"
         verticalRatio={65}
         snapPoints={[0, 0.25, 0.65, 1]}
         spring={{ stiffness: 260, damping: 24, mass: 1 }}
+        shouldScaleBackground
         aria-label="Activity Drawer"
       >
         <div style={{ maxHeight: 280, overflowY: 'auto' }}>{/* Scrollable list */}</div>
       </Drawer>
-    </>
+    </div>
   );
 }
+```
+
+## Nested Drawers & `modal="trap-focus"`
+
+```tsx
+// Nested drawers coordinate automatically via NestedDrawerContext:
+<Drawer open={parentOpen} setOpen={setParentOpen} container={mounted ? document.body : null} aria-label="Parent">
+  <button onClick={() => setChildOpen(true)}>Open Child</button>
+  <Drawer open={childOpen} setOpen={setChildOpen} container={mounted ? document.body : null} aria-label="Child">
+    <p>Parent scales back, sets data-nested-open="true", and yields drag/Escape/Tab.</p>
+  </Drawer>
+</Drawer>
+
+// Trap keyboard focus without forcing backdrop blocking or scroll lock:
+<Drawer open={inspectorOpen} setOpen={setInspectorOpen} modal="trap-focus" aria-label="Inspector">
+  <button onClick={() => setInspectorOpen(false)}>Done</button>
+</Drawer>
+```
+
+## Tailwind `data-*` State Attributes
+
+| Attribute | Element | Values |
+| --- | --- | --- |
+| `data-state` | panel, backdrop, handle | `"open"` \| `"closed"` |
+| `data-dragging` | panel, backdrop, handle | `"true"` \| `"false"` |
+| `data-expanded` | panel | `"true"` \| `"false"` |
+| `data-position` | panel, backdrop, handle | `"bottom"` \| `"top"` \| `"left"` \| `"right"` |
+| `data-snap-index` | panel | Original `snapPoints` index (omitted if unaligned) |
+| `data-nested-open` | panel | `"true"` \| `"false"` |
+
+```tsx
+<Drawer
+  open={open}
+  setOpen={setOpen}
+  className="data-[expanded=true]:rounded-none data-[dragging=true]:shadow-xl data-[nested-open=true]:brightness-95"
+>
+  {children}
+</Drawer>
+```
+
+## shadcn/ui Registry Block
+
+The package ships a shadcn/ui-compatible registry JSON at [`registry/draggable-drawer.json`](https://github.com/ytahirkose/draggable-react-drawer/blob/main/registry/draggable-drawer.json):
+
+```bash
+npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-react-drawer/main/registry/draggable-drawer.json
 ```
 
 ## Core Props
@@ -62,21 +129,30 @@ export function App() {
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions for drag snapping (include `0` for swipe-to-dismiss; indices refer to your array) |
 | `activeSnapPoint` | `number \| null` | — | Controlled snap point fraction (`0`–`1`); drags report via `onSnapPointChange` and settle to this value |
 | `defaultSnapPoint` | `number` | — | Uncontrolled initial snap fraction (`0`–`1`, overrides `verticalRatio`) |
-| `modal` | `boolean` | `true` | Modal behavior (`aria-modal`, focus trap, default backdrop & scroll lock) |
+| `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal; `'trap-focus'`: focus trap only (no `aria-modal`, backdrop, or scroll lock by default); `false`: non-modal |
+| `shouldScaleBackground` | `boolean` | `false` | Scale/translate/round background wrapper (iOS-style, ref-counted restore) |
+| `backgroundScaleTarget` | `string` | `'[data-drawer-wrapper]'` | Selector for background scaling target |
 | `nestedScroll` | `boolean` | `true` | Hand off nested scrollable content at edges |
 | `spring` | `boolean \| SpringConfig` | `false` | Velocity-preserving spring settle (`rAF`) |
 | `draggable` | `boolean` | `true` | Enable drag resize & swipe-to-dismiss |
 | `dragHandle` / `showHandle` | `boolean` | `true` | Toggle built-in pill handle |
-| `backdrop` / `lockScroll` | `boolean` | `modal` | Backdrop overlay & body scroll lock (default `true` when `modal`, `false` when `modal={false}`) |
+| `backdrop` / `lockScroll` | `boolean` | `modal === true` | Backdrop overlay & body scroll lock (explicit overrides always respected) |
 | `closeOnEscape` | `boolean` | `true` | Dismiss drawer on `Escape` key (topmost open drawer only) |
 | `onHeightChange` / `onSnapPointChange` | callbacks | — | Live size (`px`) & snap settle callbacks |
 
-See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the full prop table, `SpringConfig`, nested scroll boundaries, `DrawerRef`, and accessibility details.
+See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the complete prop reference, `SpringConfig`, nested scroll boundaries, `DrawerRef`, and accessibility details.
+
+## AI Coding Agents
+
+- Package summary & recipes: `draggable-react-drawer/llms.txt` (`./llms.txt` export)
+- Repo conventions & invariants: [`AGENTS.md`](https://github.com/ytahirkose/draggable-react-drawer/blob/main/AGENTS.md)
+- Agent skill guide: [`skills/draggable-react-drawer/SKILL.md`](https://github.com/ytahirkose/draggable-react-drawer/blob/main/skills/draggable-react-drawer/SKILL.md)
 
 ## Links
 
 - [Live Interactive Demo](https://ytahirkose.github.io/draggable-react-drawer/)
 - [Full Guide & API Reference](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)
+- [Security Policy](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)
 - [Changelog](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md)
 - [GitHub Repository](https://github.com/ytahirkose/draggable-react-drawer)
 

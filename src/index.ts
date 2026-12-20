@@ -1,13 +1,25 @@
 import Drawer from './Drawer';
+import { NestedDrawerContext } from './nestedContext';
 import type {
+  DrawerModalMode,
   DrawerPosition,
   DrawerProps,
   DrawerRef,
   DrawerState,
+  NestedDrawerContextValue,
   SnapPoint,
   SpringConfig
 } from './types';
 
-export { Drawer };
-export type { DrawerPosition, DrawerProps, DrawerRef, DrawerState, SnapPoint, SpringConfig };
+export { Drawer, NestedDrawerContext };
+export type {
+  DrawerModalMode,
+  DrawerPosition,
+  DrawerProps,
+  DrawerRef,
+  DrawerState,
+  NestedDrawerContextValue,
+  SnapPoint,
+  SpringConfig
+};
 export default Drawer;

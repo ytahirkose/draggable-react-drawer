@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-20
+
+### Added
+- **Nested drawers coordination (`NestedDrawerContext`):** Drawers rendered inside another `<Drawer>` now coordinate automatically across 2+ levels: setting `data-nested-open="true"` on ancestors, applying subtle reversible depth scale/offset (respecting `prefers-reduced-motion: reduce`), auto-incrementing default `zIndex` by `+10` per level when omitted, isolating nested pointer/touch/backdrop events, and yielding drag, `Escape`, and `Tab` focus-trap ownership to the topmost open drawer (even when root and child mount open simultaneously). Exported `NestedDrawerContext` and `NestedDrawerContextValue`.
+- **iOS-style background scaling (`shouldScaleBackground` & `backgroundScaleTarget`):** Opt-in background wrapper scaling (`shouldScaleBackground = false`, `backgroundScaleTarget = '[data-drawer-wrapper]'`) that smoothly scales, translates, and rounds corners while open or dragging, with ref-counted inline-style snapshot/restore across stacked drawers, synchronous cleanup on unmount, invalid CSS selector protection, and `prefers-reduced-motion` support.
+- **`modal="trap-focus"` (`DrawerModalMode`):** Extended `modal` to accept `'trap-focus'`, which captures/restores focus and traps `Tab` inside the drawer without setting `aria-modal` or defaulting `backdrop` / `lockScroll` to `true`. Existing `true`/`false` semantics are unchanged.
+- **Tailwind `data-*` state attributes:** Added `data-state` (`"open" | "closed"`), `data-dragging` (`"true" | "false"`), `data-expanded`, `data-position`, `data-snap-index`, and `data-nested-open` on drawer elements (plus `data-state`, `data-dragging`, `data-position` on backdrop and handle).
+- **shadcn/ui registry block & AI discoverability files:** Added `registry/draggable-drawer.json`, `llms.txt` (exported via `"./llms.txt"`), `AGENTS.md`, `SECURITY.md`, and `skills/draggable-react-drawer/SKILL.md`.
+
+### Fixed
+- **Focus trap escape paths:** Fixed `Shift+Tab` from the dialog panel itself and `Tab`/`Shift+Tab` when focus escapes outside the panel; skipped `<input type="hidden">`, `[hidden]`, `[inert]`, and `aria-hidden="true"` descendants inside the drawer; checked `isConnected` before restoring focus on close; ensured `wasFocusedOnOpenRef` resets on close even if `modal` changed while open.
+- **Stuck drags on window blur / background tab:** Ended active non-touch drags on `window` `blur` and active drags on `document` `visibilitychange` (`hidden`).
+- **Open/close race conditions:** Cancelled pending open `requestAnimationFrame` when `snapTo()`, `setHeight()`, or drag starts immediately after opening, and cleared/guarded close-spring `onComplete` so rapid close -> reopen cannot unmount the reopened drawer.
+- **Input & DOM safety:** Guarded `document.body` existence in scroll lock, guarded `window.matchMedia` returning `undefined`, sanitized non-finite `animationDuration`, `dismissThreshold`, `zIndex`, and `setHeight()` inputs, excluded `summary` and `contenteditable` from panel drag initiation, set `pointer-events: none` on exiting backdrop/panel, treated `overflow: overlay` as scrollable in `nestedScroll`, and added `aria-hidden="true"` to the decorative drag handle.
+- **Nested drawer effect order:** `openDrawerStack` now ranks entries by nesting `depth` before registration order so child drawers always take `Escape` and `Tab` priority over parent drawers when both mount with `open={true}`.
+
 ## [2.4.0] - 2026-12-13
 
 ### Fixed

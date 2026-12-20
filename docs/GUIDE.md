@@ -25,7 +25,9 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Normalized viewport snap points (`0`–`1`), any order. Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
 | `activeSnapPoint` | `number \| null` | — | Controlled snap point fraction (`0`–`1`). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
 | `defaultSnapPoint` | `number` | — | Uncontrolled initial snap fraction (`0`–`1`); takes precedence over `verticalRatio` |
-| `modal` | `boolean` | `true` | Modal dialog: `aria-modal="true"`, focus capture & `Tab` trap, and default `backdrop` / `lockScroll`. `false` renders a non-modal panel |
+| `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal dialog (`aria-modal="true"`, focus trap, default `backdrop` & `lockScroll`). `'trap-focus'`: focus capture/restoration and `Tab` trap only (no `aria-modal`, backdrop, or scroll lock unless overridden). `false`: non-modal panel |
+| `shouldScaleBackground` | `boolean` | `false` | Scale, translate, and round corners of `backgroundScaleTarget` (iOS-style, ref-counted inline-style snapshot/restore) |
+| `backgroundScaleTarget` | `string` | `'[data-drawer-wrapper]'` | CSS selector for the background wrapper scaled when `shouldScaleBackground` is `true` |
 | `animationDuration` | `number` | `300` | Open/close transition duration in `ms` |
 | `draggable` | `boolean` | `true` | Enable drag-to-resize and swipe-to-dismiss |
 | `nestedScroll` | `boolean` | `true` | Hand off nested scrollable lists at boundaries before dragging the drawer |
@@ -33,13 +35,13 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
 | `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
 | `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a drag release (or a fast swipe toward the edge) closes the drawer. **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
-| `backdrop` | `boolean` | `modal` | Show backdrop overlay (`true` when `modal`, `false` when `modal={false}`) |
+| `backdrop` | `boolean` | `modal === true` | Show backdrop overlay (`true` when `modal={true}`, `false` otherwise) |
 | `onBackdropClick` | `() => void` | — | Custom backdrop click handler |
 | `closeOnBackdropClick` | `boolean` | `true` | Close drawer when backdrop is clicked |
 | `closeOnEscape` | `boolean` | `true` | Close drawer on `Escape` key (only the topmost open drawer reacts) |
 | `keyboardAware` | `boolean` | `true` | Resize with `window` / `visualViewport` (virtual keyboards) |
-| `lockScroll` | `boolean` | `modal` | Lock `document.body.overflow` while mounted (`true` when `modal`, `false` when `modal={false}`) |
-| `zIndex` | `number` | `1000` | Base z-index for backdrop (`zIndex`) and panel (`zIndex + 1`) |
+| `lockScroll` | `boolean` | `modal === true` | Lock `document.body.overflow` while mounted (`true` when `modal={true}`, `false` otherwise) |
+| `zIndex` | `number` | `1000` (+10/depth) | Base z-index for backdrop (`zIndex`) and panel (`zIndex + 1`). Nested drawers auto-increment by `+10` per level when omitted |
 | `container` | `Element \| null` | — (inline) | Optional `createPortal` target. When omitted the drawer renders inline — see [Portals & `position: fixed`](#portals--position-fixed) |
 | `className` | `string` | `''` | Additional CSS class for panel |
 | `style` | `CSSProperties` | `{}` | Inline styles for panel |
@@ -115,9 +117,47 @@ const [snap, setSnap] = useState(0.5);
 
 ---
 
-## Stacked drawers
+## Stacked & nested drawers
 
-Open drawers are tracked in a module-level stack. `Escape` is handled only by the most recently opened drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost **modal** drawer traps `Tab`.
+Open drawers are tracked in a module-level stack ordered by nesting depth and open recency. `Escape` is handled only by the topmost open drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost focus-trapping drawer (`modal={true}` or `modal="trap-focus"`) traps `Tab`.
+
+When a `<Drawer>` is rendered inside another `<Drawer>`'s children, `NestedDrawerContext` coordinates them automatically across 2+ levels:
+- Parent receives `data-nested-open="true"` and applies a subtle reversible depth scale/offset (disabled when `prefers-reduced-motion: reduce`).
+- Parent yields drag handling to the open child and isolates nested backdrop/handle/panel events.
+- Pass `container={mounted ? document.body : null}` to nested drawers so `position: fixed` overlays stay viewport-relative instead of being clipped by the parent's `transform`.
+
+---
+
+## iOS-style background scaling (`shouldScaleBackground`)
+
+Add `data-drawer-wrapper=""` to your app root and pass `shouldScaleBackground`:
+
+```tsx
+<div data-drawer-wrapper="">
+  <Drawer open={open} setOpen={setOpen} shouldScaleBackground>
+    {children}
+  </Drawer>
+</div>
+```
+
+- Override the target selector via `backgroundScaleTarget="#app-root"`.
+- Original inline styles (`transform`, `transformOrigin`, `borderRadius`, `transition`, `overflow`) are snapshotted once and restored cleanly via ref-counting across stacked drawers (synchronously on unmount).
+- Malformed CSS selectors are caught safely and `prefers-reduced-motion: reduce` disables background scaling.
+
+---
+
+## Tailwind `data-*` attributes & shadcn registry block
+
+| Attribute | Elements | Values |
+| --- | --- | --- |
+| `data-state` | panel, backdrop, handle | `"open"` \| `"closed"` |
+| `data-dragging` | panel, backdrop, handle | `"true"` \| `"false"` |
+| `data-expanded` | panel | `"true"` \| `"false"` |
+| `data-position` | panel, backdrop, handle | `"bottom"` \| `"top"` \| `"left"` \| `"right"` |
+| `data-snap-index` | panel | Original `snapPoints` array index (omitted if unaligned) |
+| `data-nested-open` | panel | `"true"` \| `"false"` |
+
+Use `registry/draggable-drawer.json` for a ready-made shadcn/ui-compatible Tailwind wrapper component.
 
 ---
 

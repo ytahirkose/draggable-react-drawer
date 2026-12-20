@@ -9,7 +9,15 @@ import React, {
   useTransition
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { DrawerPosition, DrawerProps, DrawerRef, SpringConfig } from './types';
+import { releaseBackgroundScale, updateBackgroundScale } from './backgroundScale';
+import { NestedDrawerContext, useNestedDrawerContext } from './nestedContext';
+import type {
+  DrawerPosition,
+  DrawerProps,
+  DrawerRef,
+  NestedDrawerContextValue,
+  SpringConfig
+} from './types';
 
 const DEFAULT_SNAP_POINTS = [0, 0.25, 0.5, 0.75, 1];
 const DEFAULT_SSR_VIEWPORT = 800;
@@ -55,27 +63,42 @@ interface DragGestureState {
 
 interface OpenDrawerEntry {
   id: number;
-  isModal: () => boolean;
+  depth: number;
+  trapsFocus: () => boolean;
 }
 
 /**
  * Module-level stack of currently open drawers (in open order). Only the topmost
- * drawer handles `Escape`, and only the topmost modal drawer traps `Tab`.
+ * drawer handles `Escape`, and only the topmost focus-trapping drawer traps `Tab`.
+ * Nested depth takes precedence over registration order so React's bottom-up
+ * effect execution still gives child drawers priority when mounted together.
  */
 const openDrawerStack: OpenDrawerEntry[] = [];
 let drawerIdCounter = 0;
 
 function isTopmostDrawer(id: number): boolean {
-  return openDrawerStack.length > 0 && openDrawerStack[openDrawerStack.length - 1].id === id;
+  let winner: OpenDrawerEntry | null = null;
+  for (let i = 0; i < openDrawerStack.length; i++) {
+    const candidate = openDrawerStack[i];
+    if (!winner || candidate.depth >= winner.depth) {
+      winner = candidate;
+    }
+  }
+  return winner !== null && winner.id === id;
 }
 
 function isTopmostModalDrawer(id: number): boolean {
-  for (let i = openDrawerStack.length - 1; i >= 0; i--) {
-    if (openDrawerStack[i].isModal()) {
-      return openDrawerStack[i].id === id;
+  let winner: OpenDrawerEntry | null = null;
+  for (let i = 0; i < openDrawerStack.length; i++) {
+    const candidate = openDrawerStack[i];
+    if (!candidate.trapsFocus()) {
+      continue;
+    }
+    if (!winner || candidate.depth >= winner.depth) {
+      winner = candidate;
     }
   }
-  return false;
+  return winner !== null && winner.id === id;
 }
 
 function buildSnapEntries(snapPoints: readonly number[] | undefined): SnapEntry[] {
@@ -96,7 +119,7 @@ let scrollLockCount = 0;
 let savedBodyOverflow: string | null = null;
 
 function acquireBodyScrollLock(): void {
-  if (typeof document === 'undefined') {
+  if (typeof document === 'undefined' || !document.body) {
     return;
   }
   if (scrollLockCount === 0) {
@@ -107,7 +130,7 @@ function acquireBodyScrollLock(): void {
 }
 
 function releaseBodyScrollLock(): void {
-  if (typeof document === 'undefined' || scrollLockCount === 0) {
+  if (typeof document === 'undefined' || !document.body || scrollLockCount === 0) {
     return;
   }
   scrollLockCount -= 1;
@@ -157,7 +180,7 @@ function getPrefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
   }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -168,7 +191,10 @@ function usePrefersReducedMotion(): boolean {
       return;
     }
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotion(mediaQuery.matches);
+    if (!mediaQuery) {
+      return;
+    }
+    setReducedMotion(Boolean(mediaQuery.matches));
 
     const handleChange = (event: MediaQueryListEvent) => {
       setReducedMotion(event.matches);
@@ -202,19 +228,40 @@ function resolveSpringConfig(spring?: boolean | SpringConfig): ResolvedSpringCon
   };
 }
 
+function isHiddenWithinContainer(el: HTMLElement, container: HTMLElement): boolean {
+  let current: HTMLElement | null = el;
+  while (current && current !== container) {
+    if (
+      current.hasAttribute('hidden') ||
+      current.hasAttribute('inert') ||
+      current.getAttribute('aria-hidden') === 'true'
+    ) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const selector =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
-    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true'
-  );
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el.hasAttribute('disabled')) return false;
+    if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'hidden') return false;
+    return !isHiddenWithinContainer(el, container);
+  });
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) {
     return false;
   }
-  return Boolean(target.closest('button, a, input, textarea, select, [data-no-drag]'));
+  return Boolean(
+    target.closest(
+      'button, a, input, textarea, select, summary, [contenteditable="true"], [contenteditable=""], [data-no-drag]'
+    )
+  );
 }
 
 function isHandleTarget(target: EventTarget | null): boolean {
@@ -256,7 +303,7 @@ function getScrollableAncestors(
   while (current && current !== boundary) {
     if (current instanceof HTMLElement) {
       const overflow = getAxisOverflow(current, axis);
-      const isScrollMode = overflow === 'auto' || overflow === 'scroll';
+      const isScrollMode = overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
       if (isScrollMode) {
         if (axis === 'y' && current.scrollHeight > current.clientHeight) {
           ancestors.push(current);
@@ -293,6 +340,58 @@ function canDragWithScrollableAncestors(
   return rawDelta < 0 && ancestors.every((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1);
 }
 
+function findSnapIndexForValue(entries: readonly SnapEntry[], value: number): number | null {
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  let match: SnapEntry | null = null;
+  let bestDiff = 0.005;
+  for (let i = 0; i < entries.length; i++) {
+    const diff = Math.abs(entries[i].value - value);
+    if (diff <= bestDiff) {
+      if (!match || diff < bestDiff || entries[i].index < match.index) {
+        bestDiff = diff;
+        match = entries[i];
+      }
+    }
+  }
+  return match ? match.index : null;
+}
+
+function getNestedPanelStyle(
+  position: DrawerPosition,
+  nestedOpenDepth: number,
+  reducedMotion: boolean
+): { transform?: string; transformOrigin?: string } {
+  if (nestedOpenDepth <= 0 || reducedMotion) {
+    return {};
+  }
+  const scale = Math.max(0.85, 1 - nestedOpenDepth * 0.04);
+  const offset = Math.min(48, nestedOpenDepth * 14);
+  if (position === 'bottom') {
+    return {
+      transform: `translate3d(0, -${offset}px, 0) scale(${scale.toFixed(4)})`,
+      transformOrigin: 'top center'
+    };
+  }
+  if (position === 'top') {
+    return {
+      transform: `translate3d(0, ${offset}px, 0) scale(${scale.toFixed(4)})`,
+      transformOrigin: 'bottom center'
+    };
+  }
+  if (position === 'left') {
+    return {
+      transform: `translate3d(${offset}px, 0, 0) scale(${scale.toFixed(4)})`,
+      transformOrigin: 'right center'
+    };
+  }
+  return {
+    transform: `translate3d(-${offset}px, 0, 0) scale(${scale.toFixed(4)})`,
+    transformOrigin: 'left center'
+  };
+}
+
 const Drawer = forwardRef<DrawerRef, DrawerProps>(
   (
     {
@@ -317,8 +416,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       showHandle = true,
       dragHandle,
       lockScroll,
+      shouldScaleBackground = false,
+      backgroundScaleTarget = '[data-drawer-wrapper]',
       dismissThreshold = 0.25,
-      zIndex = 1000,
+      zIndex,
       container,
       className = '',
       style = {},
@@ -344,8 +445,19 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       drawerIdCounter += 1;
       drawerIdRef.current = drawerIdCounter;
     }
+    const drawerId = drawerIdRef.current;
+    const parentNestedContext = useNestedDrawerContext();
+    const nestedDepth = parentNestedContext ? parentNestedContext.depth + 1 : 0;
+    const childOpenDepthsRef = useRef<Map<number, number>>(new Map());
+    const [nestedOpenDepth, setNestedOpenDepth] = useState(0);
+    const hasNestedOpen = nestedOpenDepth > 0;
+    const hasNestedOpenRef = useRef(hasNestedOpen);
+    hasNestedOpenRef.current = hasNestedOpen;
+
     const modalRef = useRef(modal);
     modalRef.current = modal;
+    const openRef = useRef(open);
+    openRef.current = open;
 
     const setOpenRef = useRef(setOpen);
     const onHeightChangeRef = useRef(onHeightChange);
@@ -391,9 +503,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     currentSizeRef.current = currentSize;
 
     const springRafRef = useRef<number | null>(null);
+    const openRafRef = useRef<number | null>(null);
     const springTargetRef = useRef<number | null>(null);
     const springOnCompleteRef = useRef<(() => void) | null>(null);
     const pendingCloseVelocityRef = useRef(0);
+    const scaledTargetsRef = useRef<HTMLElement[]>([]);
 
     const dragStateRef = useRef<DragGestureState>({
       phase: 'idle',
@@ -412,12 +526,23 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const isHorizontal = position === 'left' || position === 'right';
     const shouldShowHandle = dragHandle ?? showHandle;
-    const effectiveBackdrop = backdrop ?? modal;
-    const effectiveLockScroll = lockScroll ?? modal;
+    const isFullModal = modal === true;
+    const shouldTrapFocus = modal === true || modal === 'trap-focus';
+    const effectiveBackdrop = backdrop ?? isFullModal;
+    const effectiveLockScroll = lockScroll ?? isFullModal;
+    const effectiveZIndex =
+      typeof zIndex === 'number' && Number.isFinite(zIndex) ? zIndex : 1000 + nestedDepth * 10;
+    const effectiveDismissThreshold = Number.isFinite(dismissThreshold)
+      ? Math.min(1, Math.max(0, dismissThreshold))
+      : 0.25;
     const reducedMotion = usePrefersReducedMotion();
     const reducedMotionRef = useRef(reducedMotion);
     reducedMotionRef.current = reducedMotion;
-    const effectiveDuration = reducedMotion ? 0 : Math.max(0, animationDuration);
+    const effectiveDuration = reducedMotion
+      ? 0
+      : Number.isFinite(animationDuration)
+        ? Math.max(0, animationDuration)
+        : 300;
     const hasSpring = Boolean(spring);
     const springStiffness =
       typeof spring === 'object' && spring !== null ? spring.stiffness : undefined;
@@ -445,7 +570,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     snapPointsRef.current = snapPoints;
     // Intentionally keyed by value (snapKey) rather than array identity
     const snapEntries = useMemo(() => buildSnapEntries(snapPointsRef.current), [snapKey]);
+    const snapEntriesRef = useRef(snapEntries);
+    snapEntriesRef.current = snapEntries;
     const normalizedSnaps = useMemo(() => snapEntries.map((e) => e.value), [snapEntries]);
+    const [activeSnapIndex, setActiveSnapIndex] = useState<number | null>(() =>
+      findSnapIndexForValue(buildSnapEntries(snapPointsRef.current), initialRatio)
+    );
     const originalIndexOf = useCallback(
       (value: number): number => {
         const entry = snapEntries.find((e) => e.value === value);
@@ -454,7 +584,83 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       [snapEntries]
     );
 
+    const reportChildOpenDepth = useCallback((childId: number, subtreeDepth: number) => {
+      const map = childOpenDepthsRef.current;
+      if (subtreeDepth <= 0) {
+        map.delete(childId);
+      } else {
+        map.set(childId, subtreeDepth);
+      }
+      let maxDepth = 0;
+      map.forEach((d) => {
+        if (d > maxDepth) {
+          maxDepth = d;
+        }
+      });
+      setNestedOpenDepth((prev) => (prev === maxDepth ? prev : maxDepth));
+    }, []);
+
+    const nestedContextValue = useMemo<NestedDrawerContextValue>(
+      () => ({
+        depth: nestedDepth,
+        reportChildOpenDepth
+      }),
+      [nestedDepth, reportChildOpenDepth]
+    );
+
+    // Keep parent drawer informed of this drawer's open subtree depth (supports 2+ nesting levels)
+    useEffect(() => {
+      if (!parentNestedContext) {
+        return;
+      }
+      parentNestedContext.reportChildOpenDepth(drawerId, open ? 1 + nestedOpenDepth : 0);
+    }, [parentNestedContext, drawerId, open, nestedOpenDepth]);
+
+    useEffect(() => {
+      if (!parentNestedContext) {
+        return;
+      }
+      return () => {
+        parentNestedContext.reportChildOpenDepth(drawerId, 0);
+      };
+    }, [parentNestedContext, drawerId]);
+
+    // Briefly retain `transform` in CSS transition while scaling back after a child drawer closes
+    const [isNestedTransitioning, setIsNestedTransitioning] = useState(false);
+    const prevHasNestedOpenRef = useRef(hasNestedOpen);
+    useEffect(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (hasNestedOpen) {
+        setIsNestedTransitioning(true);
+      } else if (prevHasNestedOpenRef.current) {
+        if (effectiveDurationRef.current > 0) {
+          setIsNestedTransitioning(true);
+          timer = setTimeout(() => {
+            setIsNestedTransitioning(false);
+          }, effectiveDurationRef.current);
+        } else {
+          setIsNestedTransitioning(false);
+        }
+      }
+      prevHasNestedOpenRef.current = hasNestedOpen;
+      return () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      };
+    }, [hasNestedOpen]);
+
+    const cancelOpenRaf = useCallback(() => {
+      if (openRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(openRafRef.current);
+      }
+      openRafRef.current = null;
+    }, []);
+
     const updateSize = useCallback((nextSize: number) => {
+      if (!Number.isFinite(nextSize)) {
+        return;
+      }
       const clamped = Math.max(0, Math.round(nextSize));
       currentSizeRef.current = clamped;
       setCurrentSize(clamped);
@@ -481,6 +687,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     const startSpringAnimation = useCallback(
       (targetSize: number, initialVelocityPxPerSec = 0, onComplete?: () => void) => {
+        if (!Number.isFinite(targetSize)) {
+          return;
+        }
         const clampedTarget = Math.max(0, Math.round(targetSize));
         const activeSpring = springConfigRef.current;
 
@@ -573,9 +782,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
     useEffect(() => {
       return () => {
+        cancelOpenRaf();
         stopSpringAnimation();
       };
-    }, [stopSpringAnimation]);
+    }, [cancelOpenRaf, stopSpringAnimation]);
 
     const snapTo = useCallback(
       (index: number) => {
@@ -584,6 +794,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (!entry) {
           return;
         }
+        cancelOpenRaf();
         const snap = entry.value;
         if (isSnapControlledRef.current && snap !== 0) {
           // Controlled: notify the parent and settle onto the next `activeSnapPoint` it renders
@@ -593,6 +804,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
         activeRatioRef.current = snap;
+        setActiveSnapIndex(index);
         const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
         if (canAnimateWithSpring()) {
@@ -605,7 +817,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setOpenRef.current(false);
         }
       },
-      [snapEntries, position, canAnimateWithSpring, startSpringAnimation, updateSize]
+      [snapEntries, position, cancelOpenRaf, canAnimateWithSpring, startSpringAnimation, updateSize]
     );
 
     useImperativeHandle(
@@ -615,10 +827,16 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return open;
         },
         setHeight: (size: number) => {
+          if (!Number.isFinite(size)) {
+            return;
+          }
+          cancelOpenRaf();
           stopSpringAnimation();
           const viewport = getViewportSize(position);
           if (viewport > 0) {
-            activeRatioRef.current = clampFraction(size / viewport);
+            const nextRatio = clampFraction(size / viewport);
+            activeRatioRef.current = nextRatio;
+            setActiveSnapIndex(findSnapIndexForValue(snapEntries, nextRatio));
           }
           updateSize(size);
         },
@@ -628,15 +846,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return panelRef.current;
         }
       }),
-      [open, position, stopSpringAnimation, updateSize, snapTo]
+      [open, position, snapEntries, cancelOpenRaf, stopSpringAnimation, updateSize, snapTo]
     );
 
     // Handle open/close lifecycle & exit animation
     useEffect(() => {
-      let rafId: number | undefined;
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
       const finalizeClose = () => {
+        if (openRef.current) {
+          return;
+        }
         shouldRenderRef.current = false;
         setShouldRender(false);
         onCloseCompleteRef.current?.();
@@ -646,14 +866,25 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         shouldRenderRef.current = true;
         setShouldRender(true);
         pendingCloseVelocityRef.current = 0;
+        // Cancel any in-flight close spring callback so rapid close -> reopen cannot unmount the panel
+        if (springTargetRef.current === 0) {
+          stopSpringAnimation();
+        } else {
+          springOnCompleteRef.current = null;
+        }
         const targetRatio = resolveTargetRatio(
           activeSnapPointRef.current,
           defaultSnapPointRef.current,
           verticalRatio
         );
         activeRatioRef.current = targetRatio;
+        setActiveSnapIndex(findSnapIndexForValue(snapEntriesRef.current, targetRatio));
         const target = Math.round(getViewportSize(position) * targetRatio);
         const applyOpenTarget = () => {
+          openRafRef.current = null;
+          if (!openRef.current) {
+            return;
+          }
           startTransition(() => {
             if (canAnimateWithSpring()) {
               startSpringAnimation(target, 0);
@@ -662,12 +893,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             }
           });
         };
+        cancelOpenRaf();
         if (typeof requestAnimationFrame === 'function') {
-          rafId = requestAnimationFrame(applyOpenTarget);
+          openRafRef.current = requestAnimationFrame(applyOpenTarget);
         } else {
           applyOpenTarget();
         }
       } else if (shouldRenderRef.current) {
+        cancelOpenRaf();
+        setActiveSnapIndex(findSnapIndexForValue(snapEntriesRef.current, 0));
         if (canAnimateWithSpring()) {
           if (springRafRef.current !== null && springTargetRef.current === 0) {
             springOnCompleteRef.current = finalizeClose;
@@ -684,15 +918,14 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       return () => {
-        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(rafId);
-        }
+        cancelOpenRaf();
         if (closeTimer !== undefined) clearTimeout(closeTimer);
       };
     }, [
       open,
       verticalRatio,
       position,
+      cancelOpenRaf,
       canAnimateWithSpring,
       startSpringAnimation,
       stopSpringAnimation,
@@ -720,6 +953,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
         const ratio = clampFraction(activeSnapPoint);
         activeRatioRef.current = ratio;
+        setActiveSnapIndex(findSnapIndexForValue(snapEntries, ratio));
         const target = Math.round(getViewportSize(position) * ratio);
         if (springTargetRef.current === target) {
           return;
@@ -738,6 +972,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       snapSettleRequest,
       open,
       position,
+      snapEntries,
       canAnimateWithSpring,
       startSpringAnimation,
       updateSize
@@ -749,8 +984,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
       const entry: OpenDrawerEntry = {
-        id: drawerIdRef.current as number,
-        isModal: () => modalRef.current
+        id: drawerId,
+        depth: nestedDepth,
+        trapsFocus: () => modalRef.current === true || modalRef.current === 'trap-focus'
       };
       openDrawerStack.push(entry);
       return () => {
@@ -759,7 +995,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           openDrawerStack.splice(idx, 1);
         }
       };
-    }, [open]);
+    }, [open, drawerId, nestedDepth]);
 
     // Ref-counted body scroll lock
     useEffect(() => {
@@ -772,12 +1008,60 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       };
     }, [effectiveLockScroll, shouldRender]);
 
-    // Focus management & restoration once panel is mounted
+    // Ref-counted iOS-style background wrapper scaling
     useEffect(() => {
-      if (typeof document === 'undefined' || !modal) {
+      if (!shouldScaleBackground || reducedMotion || !open) {
+        if (scaledTargetsRef.current.length > 0) {
+          releaseBackgroundScale(
+            drawerId,
+            scaledTargetsRef.current,
+            reducedMotion || !shouldScaleBackground ? 0 : effectiveDuration
+          );
+          if (reducedMotion || !shouldScaleBackground) {
+            scaledTargetsRef.current = [];
+          }
+        }
         return;
       }
-      if (open && shouldRender) {
+
+      const viewport = getViewportSize(position);
+      const baseline = Math.max(1, Math.round(viewport * (activeRatioRef.current || 1)));
+      const progress = isDragging ? clampFraction(currentSize / baseline) : 1;
+
+      scaledTargetsRef.current = updateBackgroundScale(
+        drawerId,
+        backgroundScaleTarget,
+        { progress, durationMs: effectiveDuration, isDragging },
+        scaledTargetsRef.current
+      );
+    }, [
+      shouldScaleBackground,
+      backgroundScaleTarget,
+      open,
+      currentSize,
+      isDragging,
+      effectiveDuration,
+      reducedMotion,
+      position,
+      drawerId
+    ]);
+
+    // Synchronously restore any scaled background wrapper on unmount (cancels pending timers)
+    useEffect(() => {
+      return () => {
+        if (scaledTargetsRef.current.length > 0) {
+          releaseBackgroundScale(drawerId, scaledTargetsRef.current, 0);
+          scaledTargetsRef.current = [];
+        }
+      };
+    }, [drawerId]);
+
+    // Focus management & restoration once panel is mounted
+    useEffect(() => {
+      if (typeof document === 'undefined') {
+        return;
+      }
+      if (open && shouldRender && shouldTrapFocus) {
         if (!wasFocusedOnOpenRef.current) {
           wasFocusedOnOpenRef.current = true;
           previousActiveElementRef.current = document.activeElement as HTMLElement | null;
@@ -787,9 +1071,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         wasFocusedOnOpenRef.current = false;
         const toRestore = previousActiveElementRef.current;
         previousActiveElementRef.current = null;
-        toRestore?.focus?.();
+        if (toRestore && toRestore.isConnected) {
+          toRestore.focus?.();
+        }
       }
-    }, [open, shouldRender, modal]);
+    }, [open, shouldRender, shouldTrapFocus]);
 
     // Restore focus if the drawer is unmounted while still open
     useEffect(() => {
@@ -811,7 +1097,6 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
 
-      const drawerId = drawerIdRef.current as number;
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           // Only the topmost open drawer reacts to Escape (stacked drawers close one at a time)
@@ -823,19 +1108,29 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
 
-        if (modal && event.key === 'Tab' && panelRef.current && isTopmostModalDrawer(drawerId)) {
-          const focusable = getFocusableElements(panelRef.current);
+        if (
+          shouldTrapFocus &&
+          event.key === 'Tab' &&
+          panelRef.current &&
+          isTopmostModalDrawer(drawerId)
+        ) {
+          const panel = panelRef.current;
+          const focusable = getFocusableElements(panel);
           if (focusable.length === 0) {
             event.preventDefault();
-            panelRef.current.focus();
+            panel.focus();
             return;
           }
           const first = focusable[0];
           const last = focusable[focusable.length - 1];
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
+          const active = document.activeElement;
+          const outsidePanel = !active || !panel.contains(active);
+          if (event.shiftKey) {
+            if (active === first || active === panel || outsidePanel) {
+              event.preventDefault();
+              last.focus();
+            }
+          } else if (active === last || outsidePanel) {
             event.preventDefault();
             first.focus();
           }
@@ -844,7 +1139,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [open, closeOnEscape, modal]);
+    }, [open, closeOnEscape, shouldTrapFocus, drawerId]);
 
     // Viewport / virtual keyboard awareness (preserves active snap ratio)
     useEffect(() => {
@@ -898,9 +1193,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       // Swipe-to-dismiss (and dismissThreshold) only apply when 0 is one of the snap points
       const hasZeroSnap = normalizedSnaps[0] === 0;
-      if (hasZeroSnap && (ratio <= dismissThreshold || releaseVelocityPxPerMs < -0.5)) {
+      if (hasZeroSnap && (ratio <= effectiveDismissThreshold || releaseVelocityPxPerMs < -0.5)) {
+        const zeroIdx = originalIndexOf(0);
         activeRatioRef.current = 0;
-        onSnapPointChangeRef.current?.(0, originalIndexOf(0));
+        setActiveSnapIndex(zeroIdx >= 0 ? zeroIdx : null);
+        onSnapPointChangeRef.current?.(0, zeroIdx);
         if (canAnimateWithSpring()) {
           pendingCloseVelocityRef.current = releaseVelocityPxPerSec;
           startSpringAnimation(0, releaseVelocityPxPerSec);
@@ -933,6 +1230,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
       activeRatioRef.current = closest;
+      setActiveSnapIndex(idx >= 0 ? idx : null);
       const targetSize = Math.round(viewport * closest);
       if (canAnimateWithSpring()) {
         startSpringAnimation(targetSize, releaseVelocityPxPerSec);
@@ -944,7 +1242,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       position,
       normalizedSnaps,
       originalIndexOf,
-      dismissThreshold,
+      effectiveDismissThreshold,
       canAnimateWithSpring,
       startSpringAnimation,
       updateSize
@@ -958,7 +1256,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         fromHandle: boolean,
         source: GestureSource
       ) => {
-        if (!draggable) return;
+        if (!draggable || hasNestedOpenRef.current) return;
+        cancelOpenRaf();
         stopSpringAnimation();
 
         const coord = isHorizontal ? clientX : clientY;
@@ -993,7 +1292,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setIsDragging(true);
         }
       },
-      [draggable, isHorizontal, nestedScroll, stopSpringAnimation]
+      [draggable, isHorizontal, nestedScroll, cancelOpenRaf, stopSpringAnimation]
     );
 
     const moveDrag = useCallback(
@@ -1089,15 +1388,24 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (e.type === 'touchend' && e.touches && e.touches.length > 0) return;
         finishDragRef.current();
       };
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          finishDragRef.current();
+        }
+      };
 
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onMouseEnd);
       window.addEventListener('pointercancel', onMouseEnd);
       window.addEventListener('mousemove', onMouseMove);
       window.addEventListener('mouseup', onMouseEnd);
+      window.addEventListener('blur', onMouseEnd);
       window.addEventListener('touchmove', onTouchMove, { passive: false });
       window.addEventListener('touchend', onTouchEnd);
       window.addEventListener('touchcancel', onTouchEnd);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
 
       return () => {
         window.removeEventListener('pointermove', onPointerMove);
@@ -1105,9 +1413,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         window.removeEventListener('pointercancel', onMouseEnd);
         window.removeEventListener('mousemove', onMouseMove);
         window.removeEventListener('mouseup', onMouseEnd);
+        window.removeEventListener('blur', onMouseEnd);
         window.removeEventListener('touchmove', onTouchMove);
         window.removeEventListener('touchend', onTouchEnd);
         window.removeEventListener('touchcancel', onTouchEnd);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
       };
     }, [isTracking]);
 
@@ -1152,15 +1464,40 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             : '16px 0 0 16px';
 
     const handleFirst = position === 'bottom' || position === 'right';
+    const isNested = parentNestedContext !== null;
+    const dataState = open ? 'open' : 'closed';
+    const dataDragging = isDragging ? 'true' : 'false';
+    const maxNonZeroSnap = normalizedSnaps[normalizedSnaps.length - 1] ?? 1;
+    const expandedRatio =
+      currentSize > 0 && typeof window !== 'undefined'
+        ? currentSize / Math.max(1, getViewportSize(position))
+        : open
+          ? activeRatioRef.current
+          : 0;
+    const isExpanded = open && maxNonZeroSnap > 0 && expandedRatio >= maxNonZeroSnap - 0.01;
+    const nestedPanelStyle = open
+      ? getNestedPanelStyle(position, nestedOpenDepth, reducedMotion)
+      : {};
+    const combinedTransform =
+      nestedPanelStyle.transform && style.transform
+        ? `${nestedPanelStyle.transform} ${style.transform}`
+        : nestedPanelStyle.transform ?? style.transform;
+
     const handleElement = shouldShowHandle ? (
       <div
         ref={handleRef}
         data-testid="drawer-handle"
+        data-state={dataState}
+        data-dragging={dataDragging}
+        data-position={position}
+        aria-hidden="true"
         className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
         onMouseDown={(e) => {
+          if (isNested) e.stopPropagation();
           if (e.button === 0) beginGesture(e.clientX, e.clientY, e.target, true, 'mouse');
         }}
         onTouchStart={(e) => {
+          if (isNested) e.stopPropagation();
           if (e.touches[0]) {
             beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, true, 'touch');
           }
@@ -1170,7 +1507,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           alignItems: 'center',
           justifyContent: 'center',
           padding: isHorizontal ? '0 8px' : '10px 0',
-          cursor: draggable ? (isHorizontal ? 'ew-resize' : 'ns-resize') : 'default',
+          cursor:
+            draggable && !hasNestedOpen ? (isHorizontal ? 'ew-resize' : 'ns-resize') : 'default',
           touchAction: 'none',
           userSelect: 'none',
           flexShrink: 0,
@@ -1189,19 +1527,34 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     ) : null;
 
     const disablePanelCssTransition = isDragging || isSpringAnimating;
+    const sizeProperty = isHorizontal ? 'width' : 'height';
+    const panelTransition = disablePanelCssTransition
+      ? 'none'
+      : hasNestedOpen || isNestedTransitioning
+        ? `${sizeProperty} ${effectiveDuration}ms ease-in-out, transform ${effectiveDuration}ms ease-in-out`
+        : `${sizeProperty} ${effectiveDuration}ms ease-in-out`;
 
     const content = (
       <>
         {effectiveBackdrop && (
           <div
+            data-state={dataState}
+            data-dragging={dataDragging}
+            data-position={position}
             className={`draggable-react-drawer-backdrop ${backdropClassName}`.trim()}
-            onClick={handleBackdropClick}
+            onClick={(e) => {
+              if (isNested) e.stopPropagation();
+              handleBackdropClick();
+            }}
+            onMouseDown={isNested ? (e) => e.stopPropagation() : undefined}
+            onTouchStart={isNested ? (e) => e.stopPropagation() : undefined}
             style={{
               position: 'fixed',
               inset: 0,
               backgroundColor: 'rgba(0, 0, 0, 0.5)',
-              zIndex,
+              zIndex: effectiveZIndex,
               opacity: open ? 1 : 0,
+              pointerEvents: open ? undefined : 'none',
               transition: `opacity ${effectiveDuration}ms ease-in-out`,
               ...backdropStyle
             }}
@@ -1211,52 +1564,60 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         <div
           ref={panelRef}
           role="dialog"
-          aria-modal={modal ? 'true' : undefined}
+          aria-modal={isFullModal ? 'true' : undefined}
           aria-hidden={!open}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           aria-describedby={ariaDescribedBy}
+          data-state={dataState}
+          data-dragging={dataDragging}
+          data-expanded={isExpanded ? 'true' : 'false'}
+          data-position={position}
+          data-snap-index={activeSnapIndex !== null ? String(activeSnapIndex) : undefined}
+          data-nested-open={hasNestedOpen ? 'true' : 'false'}
           tabIndex={-1}
-          onMouseDown={
-            draggable
-              ? (e) => {
-                  if (e.button !== 0) return;
-                  if (handleRef.current && e.target instanceof Node && handleRef.current.contains(e.target)) {
-                    return;
-                  }
-                  const customHandle = isHandleTarget(e.target);
-                  if (!customHandle && isInteractiveTarget(e.target)) {
-                    return;
-                  }
-                  beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
-                }
-              : undefined
-          }
-          onTouchStart={
-            draggable
-              ? (e) => {
-                  if (!e.touches[0]) return;
-                  if (handleRef.current && e.target instanceof Node && handleRef.current.contains(e.target)) {
-                    return;
-                  }
-                  const customHandle = isHandleTarget(e.target);
-                  if (!customHandle && isInteractiveTarget(e.target)) {
-                    return;
-                  }
-                  beginGesture(
-                    e.touches[0].clientX,
-                    e.touches[0].clientY,
-                    e.target,
-                    customHandle,
-                    'touch'
-                  );
-                }
-              : undefined
-          }
+          onMouseDown={(e) => {
+            if (isNested) e.stopPropagation();
+            if (!draggable || hasNestedOpenRef.current || e.button !== 0) return;
+            if (
+              handleRef.current &&
+              e.target instanceof Node &&
+              handleRef.current.contains(e.target)
+            ) {
+              return;
+            }
+            const customHandle = isHandleTarget(e.target);
+            if (!customHandle && isInteractiveTarget(e.target)) {
+              return;
+            }
+            beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
+          }}
+          onTouchStart={(e) => {
+            if (isNested) e.stopPropagation();
+            if (!draggable || hasNestedOpenRef.current || !e.touches[0]) return;
+            if (
+              handleRef.current &&
+              e.target instanceof Node &&
+              handleRef.current.contains(e.target)
+            ) {
+              return;
+            }
+            const customHandle = isHandleTarget(e.target);
+            if (!customHandle && isInteractiveTarget(e.target)) {
+              return;
+            }
+            beginGesture(
+              e.touches[0].clientX,
+              e.touches[0].clientY,
+              e.target,
+              customHandle,
+              'touch'
+            );
+          }}
           className={`draggable-react-drawer ${className}`.trim()}
           style={{
             position: 'fixed',
-            zIndex: zIndex + 1,
+            zIndex: effectiveZIndex + 1,
             backgroundColor: '#ffffff',
             boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2)',
             borderRadius: borderRadiusDefault,
@@ -1264,19 +1625,28 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             flexDirection: isHorizontal ? 'row' : 'column',
             overflow: 'hidden',
             outline: 'none',
+            pointerEvents: open ? undefined : 'none',
             // Without nested-scroll handoff the whole panel is a drag surface, so opt out of
             // native panning there. With nestedScroll the content must stay pannable; drags
             // are then protected by preventDefault on the non-passive touchmove listener.
             ...(draggable && !nestedScroll ? { touchAction: 'none' } : null),
-            transition: disablePanelCssTransition
-              ? 'none'
-              : `${isHorizontal ? 'width' : 'height'} ${effectiveDuration}ms ease-in-out`,
+            transition: panelTransition,
             ...sizeDimensionStyle,
-            ...style
+            ...style,
+            ...(nestedPanelStyle.transform
+              ? {
+                  transform: combinedTransform,
+                  transformOrigin: style.transformOrigin ?? nestedPanelStyle.transformOrigin
+                }
+              : null)
           }}
         >
           {handleFirst && handleElement}
-          <div style={{ flex: 1, overflow: 'auto' }}>{children}</div>
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            <NestedDrawerContext.Provider value={nestedContextValue}>
+              {children}
+            </NestedDrawerContext.Provider>
+          </div>
           {!handleFirst && handleElement}
         </div>
       </>
