@@ -4,6 +4,8 @@ Complete reference for native zero-dependency dragging, snap points, multi-posit
 
 - **[Live Interactive Demo →](https://ytahirkose.github.io/draggable-react-drawer/)**
 - **[NPM Package →](https://www.npmjs.com/package/draggable-react-drawer)**
+- **[Changelog →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md)**
+- **[Security Policy →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)**
 
 ---
 
