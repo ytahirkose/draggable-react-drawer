@@ -47,7 +47,7 @@ describe('v2.6 regression tests', () => {
       });
       flush();
       const mismatchLogs = errorSpy.mock.calls.filter((args) =>
-        String(args[0]).toLowerCase().includes('hydrat')
+        /hydrat|did not match/i.test(String(args[0]))
       );
       errorSpy.mockRestore();
       expect(recoverable).toEqual([]);

@@ -1,6 +1,6 @@
 {
   "name": "draggable-react-drawer",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "type": "module",
   "description": "A standalone, zero-dependency, accessible, and customizable draggable drawer component for React 18 and React 19",
   "main": "./dist/index.cjs",
@@ -25,11 +25,12 @@
     "build": "tsup",
     "build:dev": "tsup --sourcemap",
     "type-check": "tsc --noEmit",
-    "lint": "eslint src",
+    "lint": "eslint src scripts",
     "test": "jest",
     "test:watch": "jest --watch",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run type-check && npm run lint && npm test && npm run build"
+    "prepublishOnly": "npm run type-check && npm run lint && npm test && npm run build && npm run test:dist",
+    "test:dist": "node scripts/smoke-dist.mjs"
   },
   "keywords": [
     "react",
@@ -47,7 +48,14 @@
     "react-ui",
     "zero-dependencies",
     "accessibility",
-    "a11y"
+    "a11y",
+    "react-bottom-sheet",
+    "sheet",
+    "swipe-to-dismiss",
+    "snap-points",
+    "focus-trap",
+    "nextjs",
+    "ssr"
   ],
   "author": "Yaşar Tahir Köse",
   "license": "MIT",

@@ -6,14 +6,19 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    name: Test
+    name: Node ${{ matrix.node-version }} / React ${{ matrix.react-version }}
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [20, 22, 24]
+        react-version: [18, 19]
 
     steps:
       - name: Checkout code
@@ -23,9 +28,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Use React ${{ matrix.react-version }}
+        if: matrix.react-version != 19
+        run: npm install --no-save react@${{ matrix.react-version }} react-dom@${{ matrix.react-version }}
 
       - name: Run type checking
         run: npm run type-check
@@ -38,3 +48,9 @@ jobs:
 
       - name: Run build
         run: npm run build
+
+      - name: Smoke-test dist bundles
+        run: npm run test:dist
+
+      - name: Check package contents
+        run: npm pack --dry-run
