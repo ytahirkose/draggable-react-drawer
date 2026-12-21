@@ -5,7 +5,7 @@
   "title": "Draggable Drawer",
   "description": "Zero-dependency, accessible draggable drawer and bottom sheet powered by draggable-react-drawer with Tailwind data-* state styling, nested drawers, spring physics, and iOS-style background scaling.",
   "dependencies": [
-    "draggable-react-drawer@^2.5.0"
+    "draggable-react-drawer@^2.6.0"
   ],
   "files": [
     {

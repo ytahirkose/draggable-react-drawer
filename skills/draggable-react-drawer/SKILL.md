@@ -1,6 +1,6 @@
 ---
 name: draggable-react-drawer
-description: Build accessible, zero-dependency React 18/19 drawers, bottom sheets, sidebars, nested stacked drawers, and iOS-scaled modals using draggable-react-drawer v2.5+.
+description: Build accessible, zero-dependency React 18/19 drawers, bottom sheets, sidebars, nested stacked drawers, and iOS-scaled modals using draggable-react-drawer v2.6+.
 ---
 
 # Using `draggable-react-drawer`
@@ -13,7 +13,7 @@ Use this skill when implementing or debugging drawers, bottom sheets, side panel
 npm install draggable-react-drawer
 ```
 
-Always pair `open` and `setOpen` (controlled state), provide an accessible label (`aria-label` or `aria-labelledby`), and prefer an SSR-safe portal (`container={mounted ? document.body : null}`) when the page uses `transform`/`filter`/`contain` or nested drawers.
+Always pair `open` with `setOpen` or `onOpenChange` (controlled state; `onOpenChange` matches vaul/shadcn naming), provide an accessible label (`aria-label` or `aria-labelledby`), and prefer an SSR-safe portal (`container={mounted ? document.body : null}`) when the page uses `transform`/`filter`/`contain` or nested drawers.
 
 ## Recommended Pattern (Next.js App Router / React 19 / Tailwind)
 
@@ -62,6 +62,10 @@ export function SheetExample() {
 - **Focus trap only:** `modal="trap-focus"` — captures focus and traps `Tab` without backdrop blocking or body scroll lock.
 - **Non-modal panel:** `modal={false}` — no `aria-modal`, no focus trap, no backdrop/scroll lock unless explicitly enabled.
 - **Swipe-to-dismiss vs persistent:** Include `0` in `snapPoints` to allow swipe-to-dismiss; omit `0` for persistent sheets.
+- **Not user-dismissible:** `dismissible={false}` (Escape, backdrop and swipe are ignored; close it from code).
+- **Selectable content (chat, code, docs):** `handleOnly` so only the handle drags.
+- **Analytics / gesture hooks:** `onDragStart()` and `onDragEnd({ size, velocity, snapPoint, snapIndex, dismissed })`.
+- **Initial focus:** `initialFocus={inputRef}` or `autoFocus` on a child.
 - **Controlled snap points:** Pass finite numeric `activeSnapPoint` and update it inside `onSnapPointChange(value, index)`.
 
 ## Nested Drawers
@@ -81,4 +85,5 @@ Simply render a child `<Drawer>` inside a parent `<Drawer>`'s children:
 1. **Passing sorted index when `snapPoints` is unsorted:** `snapTo(index)` and `onSnapPointChange` always use the original array order.
 2. **Expecting background scaling without `data-drawer-wrapper`:** Add `data-drawer-wrapper=""` on your app root, or pass `backgroundScaleTarget="#your-root"`.
 3. **Forgetting portal inside transformed layouts:** Use `container={mounted ? document.body : null}` to avoid CSS containing-block clipping.
-4. **Custom controls inside panel triggering drag:** Use `data-no-drag` on custom interactive non-button widgets (`button`, `a`, `input`, `textarea`, `select`, `summary`, and `contenteditable` are already excluded).
+4. **Porting vaul code:** `direction` → `position`, `setActiveSnapPoint` → `onSnapPointChange`, add `0` to `snapPoints` for swipe-to-dismiss, px snap strings are not supported.
+5. **Custom controls inside panel triggering drag:** Use `data-no-drag` on custom interactive non-button widgets (`button`, `a`, `input`, `textarea`, `select`, `summary`, and `contenteditable` are already excluded).

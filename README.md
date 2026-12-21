@@ -17,14 +17,19 @@ Zero-dependency, accessible draggable drawer and bottom sheet component for Reac
 - **Nested scroll handoff** — Scrollable lists scroll cleanly until reaching their edge (`scrollTop <= 0`, symmetric for all edges)
 - **Spring physics animation** — Optional `spring` (`stiffness`, `damping`, `mass`) preserves release velocity on `requestAnimationFrame`
 - **Multi-position & ref API** — `bottom`, `top`, `left`, `right` plus `snapTo(index)`, `setHeight(px)`, `close()`
+- **Familiar API for vaul / shadcn users** — `onOpenChange` alias, `dismissible`, `handleOnly`, `onDragStart` / `onDragEnd`, and `initialFocus` (new in 2.6)
 - **Flexible modality & Tailwind `data-*` hooks** — `modal?: boolean | 'trap-focus'`, zero-JS `data-*` attributes, and a ready-to-use `registry/draggable-drawer.json` shadcn block
 - **Zero runtime dependencies** — React 18/19 & SSR safe with `"use client"` at byte 0 and zero Node-only declaration leaks
 
 ## Comparison vs `vaul`
 
-| Feature | `draggable-react-drawer` v2.5 | `vaul` |
+`vaul`'s README marks it as unmaintained (latest release 1.1.2, December 2024). See the [migration table](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md#migrating-from-vaul).
+
+| Feature | `draggable-react-drawer` v2.6 | `vaul` |
 | --- | --- | --- |
 | Runtime dependencies | **0** (standalone) | `@radix-ui/react-dialog` |
+| `onOpenChange`, `dismissible`, `handleOnly` | Yes | Yes |
+| Pixel snap points (`'148px'`) | No (fractions only) | Yes |
 | All 4 edges (`bottom`/`top`/`left`/`right`) | Yes | Yes |
 | Nested drawers (2+ levels, depth scale) | Yes (automatic context) | Yes |
 | iOS background scaling | Yes (ref-counted restore) | Yes |
@@ -123,7 +128,8 @@ npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-rea
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `open` / `setOpen` | `boolean` / `(open: boolean) => void` | — | **Required.** Controlled visibility state |
+| `open` / `setOpen` | `boolean` / `(open: boolean) => void` | — | Controlled visibility state (`open` is required; pass `setOpen` and/or `onOpenChange`) |
+| `onOpenChange` | `(open: boolean) => void` | — | Radix / vaul / shadcn-style alias of `setOpen` |
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) |
 | `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions for drag snapping (include `0` for swipe-to-dismiss; indices refer to your array) |
@@ -138,6 +144,10 @@ npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-rea
 | `dragHandle` / `showHandle` | `boolean` | `true` | Toggle built-in pill handle |
 | `backdrop` / `lockScroll` | `boolean` | `modal === true` | Backdrop overlay & body scroll lock (explicit overrides always respected) |
 | `closeOnEscape` | `boolean` | `true` | Dismiss drawer on `Escape` key (topmost open drawer only) |
+| `dismissible` | `boolean` | `true` | `false` disables Escape, backdrop click and swipe-to-dismiss (programmatic close still works) |
+| `handleOnly` | `boolean` | `false` | Drag only from the handle so body text stays selectable |
+| `initialFocus` | `RefObject<HTMLElement>` | — | Element focused on open (a child's `autoFocus` is also respected) |
+| `onDragStart` / `onDragEnd` | callbacks | — | Gesture lifecycle; `onDragEnd({ size, velocity, snapPoint, snapIndex, dismissed })` |
 | `onHeightChange` / `onSnapPointChange` | callbacks | — | Live size (`px`) & snap settle callbacks |
 
 See the **[Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md)** for the complete prop reference, `SpringConfig`, nested scroll boundaries, `DrawerRef`, and accessibility details.

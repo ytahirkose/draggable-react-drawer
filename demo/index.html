@@ -430,8 +430,8 @@
       <div>
         <div class="brand-row">
           <h1>draggable-react-drawer</h1>
-          <span class="pill accent">v2.5.0</span>
-          <span class="pill ok">~7.6 KB gzipped · 0 deps</span>
+          <span class="pill accent">v2.6.0</span>
+          <span class="pill ok">~8.5 KB gzipped · 0 deps</span>
           <span class="pill" id="runtime-badge">Initializing...</span>
         </div>
         <p class="subtitle">
@@ -491,7 +491,7 @@
         `<Drawer`,
         `  ref={drawerRef}`,
         `  open={open}`,
-        `  setOpen={setOpen}`,
+        `  onOpenChange={setOpen}`,
         `  position="${s.position}"`,
         `  verticalRatio={${s.verticalRatio}}`,
         `  snapPoints={[${s.snaps.join(', ')}]}`
@@ -503,6 +503,9 @@
       if (!s.closeOnEscape) lines.push(`  closeOnEscape={false}`);
       if (!s.draggable) lines.push(`  draggable={false}`);
       if (!s.dragHandle) lines.push(`  dragHandle={false}`);
+      if (s.handleOnly) lines.push(`  handleOnly`);
+      if (s.dismissible === false) lines.push(`  dismissible={false}`);
+      lines.push(`  onDragEnd={(info) => console.log(info)}`);
       lines.push(`  aria-label="Interactive Drawer"`, `>`, `  {children}`, `</Drawer>`);
       return lines.join('\n');
     }
@@ -525,6 +528,9 @@
         const [closeOnEscape, setCloseOnEscape] = useState(true);
         const [draggable, setDraggable] = useState(true);
         const [dragHandle, setDragHandle] = useState(true);
+        const [handleOnly, setHandleOnly] = useState(false);
+        const [dismissible, setDismissible] = useState(true);
+        const [lastDrag, setLastDrag] = useState('—');
 
         const [liveSize, setLiveSize] = useState(0);
         const [lastSnap, setLastSnap] = useState('—');
@@ -598,6 +604,14 @@
                 'dragHandle (built-in pill indicator)'
               ),
               h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: handleOnly, onChange: (e) => setHandleOnly(e.target.checked) }),
+                'handleOnly (drag only from the handle; body text stays selectable)'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: dismissible, onChange: (e) => setDismissible(e.target.checked) }),
+                'dismissible (Escape / backdrop / swipe can close)'
+              ),
+              h('label', { className: 'check-label' },
                 h('input', { type: 'checkbox', checked: backdrop, onChange: (e) => setBackdrop(e.target.checked) }),
                 'backdrop'
               ),
@@ -636,6 +650,10 @@
                   h('div', { className: 'stat-val' }, lastSnap)
                 ),
                 h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'onDragEnd'),
+                  h('div', { className: 'stat-val' }, lastDrag)
+                ),
+                h('div', { className: 'stat-box' },
                   h('div', { className: 'stat-label' }, 'Physics'),
                   h('div', { className: 'stat-val' }, spring ? 'Spring' : 'CSS Ease')
                 )
@@ -658,7 +676,7 @@
             h('section', { className: 'card' },
               h('div', { className: 'card-title' }, 'Configuration JSX'),
               h('pre', { className: 'code' },
-                buildSnippet({ position, verticalRatio, snaps, spring, nestedScroll, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle })
+                buildSnippet({ position, verticalRatio, snaps, spring, nestedScroll, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle, handleOnly, dismissible })
               )
             )
           ),
@@ -666,7 +684,7 @@
           h(Drawer, {
             ref: drawerRef,
             open,
-            setOpen,
+            onOpenChange: setOpen,
             position,
             verticalRatio,
             snapPoints: snaps,
@@ -677,6 +695,8 @@
             closeOnEscape,
             draggable,
             dragHandle,
+            handleOnly,
+            dismissible,
             style: {
               backgroundColor: 'var(--drawer-bg)',
               color: 'var(--drawer-text)',
@@ -685,6 +705,8 @@
             onHeightChange: (size) => setLiveSize(size),
             onSnapPointChange: (pt, idx) => setLastSnap(`${Math.round(pt * 100)}% (#${idx})`),
             onCloseComplete: () => setCloseCount((c) => c + 1),
+            onDragEnd: (info) =>
+              setLastDrag(info.dismissed ? 'dismissed' : `${Math.round(info.snapPoint * 100)}% · ${Math.round(info.velocity)}px/s`),
             'aria-label': 'Interactive Demo Drawer'
           },
             h('div', { className: 'drawer-inner' },

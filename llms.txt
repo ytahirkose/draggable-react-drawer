@@ -2,7 +2,7 @@
 
 > Standalone, zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with multi-edge positioning (`bottom`, `top`, `left`, `right`), snap points, nested scroll handoff, velocity-preserving spring physics, nested drawer coordination, iOS-style background scaling, `modal="trap-focus"`, Tailwind `data-*` attributes, and SSR / Next.js App Router support.
 
-Package version: `2.5.0`
+Package version: `2.6.0`
 Runtime dependencies: `0` (peer dependencies: `react >= 18`, `react-dom >= 18`)
 Repository: https://github.com/ytahirkose/draggable-react-drawer
 Live demo: https://ytahirkose.github.io/draggable-react-drawer/
@@ -18,12 +18,13 @@ npm install draggable-react-drawer
 
 - `Drawer` (named and default export) — main forwardRef component
 - `NestedDrawerContext` — React context coordinating nested drawers (used automatically by `Drawer`)
-- Types: `DrawerProps`, `DrawerRef`, `DrawerPosition`, `DrawerModalMode`, `SpringConfig`, `SnapPoint`, `NestedDrawerContextValue` (`DrawerState` deprecated)
+- Types: `DrawerProps`, `DrawerRef`, `DrawerDragEndInfo`, `DrawerPosition`, `DrawerModalMode`, `SpringConfig`, `SnapPoint`, `NestedDrawerContextValue` (`DrawerState` deprecated)
 
 ## Key Props
 
 - `open: boolean` (required) — visibility state
-- `setOpen: (open: boolean) => void` (required) — state updater
+- `setOpen?: (open: boolean) => void` — state updater (called with `false` on Escape, backdrop click, swipe-to-dismiss, `ref.close()`)
+- `onOpenChange?: (open: boolean) => void` — alias of `setOpen` (Radix / vaul / shadcn naming); pass either or both
 - `children: ReactNode` (required) — drawer body
 - `position?: 'bottom' | 'top' | 'left' | 'right'` (default: `'bottom'`)
 - `verticalRatio?: number` (default: `100`) — initial size percentage (`1`–`100`)
@@ -44,7 +45,12 @@ npm install draggable-react-drawer
 - `lockScroll?: boolean` (defaults to `modal === true`)
 - `dismissThreshold?: number` (default: `0.25`) — only applies when `0` is in `snapPoints`
 - `closeOnBackdropClick?: boolean` (default: `true`)
-- `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only
+- `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only; ignored during IME composition
+- `dismissible?: boolean` (default: `true`) — `false` disables Escape, backdrop click and swipe-to-dismiss; `open={false}` / `ref.close()` still close
+- `handleOnly?: boolean` (default: `false`) — drag only from the handle (`.drawer-handle` class also counts); body text stays selectable
+- `initialFocus?: RefObject<HTMLElement | null>` — element focused on open (a child's `autoFocus` is respected)
+- `onDragStart?: () => void` — once per gesture that moves the drawer
+- `onDragEnd?: (info: { size: number; velocity: number /* px/s */; snapPoint: number; snapIndex: number; dismissed: boolean }) => void`
 - `keyboardAware?: boolean` (default: `true`) — adapts to `window` / `visualViewport` resize
 - `animationDuration?: number` (default: `300`)
 - `zIndex?: number` (default: `1000`, nested drawers auto-increment by `+10` per depth when omitted)
@@ -117,6 +123,34 @@ export function App() {
 </Drawer>
 ```
 
+### AI assistant / streaming chat sheet
+
+```tsx
+<Drawer
+  open={open}
+  onOpenChange={setOpen}
+  container={mounted ? document.body : null}
+  snapPoints={[0, 0.5, 0.92]}
+  defaultSnapPoint={0.5}
+  handleOnly                 // answers stay selectable / copyable
+  dismissible={!streaming}   // do not lose a response mid-stream
+  initialFocus={inputRef}
+  aria-label="AI assistant"
+>
+  <div ref={listRef} style={{ maxHeight: '60vh', overflowY: 'auto' }}>{/* messages */}</div>
+  <textarea ref={inputRef} aria-label="Message" />
+</Drawer>
+```
+
+### Migrating from vaul (unmaintained)
+
+- `<Drawer.Root open onOpenChange>` → `<Drawer open onOpenChange>`; `direction` → `position`
+- `dismissible`, `handleOnly`, `modal`, `shouldScaleBackground`, `activeSnapPoint` keep their names; `setActiveSnapPoint` → `onSnapPointChange`
+- Add `0` to `snapPoints` to keep swipe-to-dismiss; px snap points (`'148px'`) are not supported — use fractions
+- `vaul-drawer-wrapper` → `data-drawer-wrapper` (or `backgroundScaleTarget="[vaul-drawer-wrapper]"`)
+- `onDrag` / `onRelease` → `onHeightChange` / `onDragEnd`; `Drawer.NestedRoot` → nest `<Drawer>` directly; `Drawer.Portal` → `container`
+- `Drawer.Title` / `Drawer.Description` → your own heading + `aria-labelledby` / `aria-describedby`
+
 ### shadcn/ui Registry Block
 
 Copy or install `registry/draggable-drawer.json` from the package/repo for a Tailwind-styled `DraggableDrawer` wrapper.
@@ -124,5 +158,7 @@ Copy or install `registry/draggable-drawer.json` from the package/repo for a Tai
 ## Critical Caveats
 
 - Pass `container={mounted ? document.body : null}` when an ancestor uses `transform`/`filter`/`contain` or when nesting transformed drawers.
-- Swipe-to-dismiss requires `0` inside `snapPoints`; omit `0` for persistent non-dismissable sheets.
+- Swipe-to-dismiss requires `0` inside `snapPoints`; omit `0` (or pass `dismissible={false}`) for persistent sheets.
+- Always give the dialog a name (`aria-label` or `aria-labelledby`); development builds warn otherwise.
+- `open` is required; there is no uncontrolled `defaultOpen` mode.
 - Bundles include `"use client";` at byte 0 for Next.js App Router compatibility.
