@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 
 export type DrawerPosition = 'bottom' | 'top' | 'left' | 'right';
 export type DrawerModalMode = boolean | 'trap-focus';
@@ -20,13 +20,36 @@ export interface SpringConfig {
   mass?: number;
 }
 
+/** Payload passed to `onDragEnd` when a drag gesture is released. */
+export interface DrawerDragEndInfo {
+  /** Drawer size (height or width in px) at the moment of release */
+  size: number;
+  /** Release velocity in px/s (positive = growing, negative = shrinking toward the edge) */
+  velocity: number;
+  /** Snap point fraction (0 to 1) the drawer will settle on; `0` when the release dismisses */
+  snapPoint: number;
+  /** Index of `snapPoint` in your `snapPoints` array (`-1` if not found) */
+  snapIndex: number;
+  /** `true` when the release dismisses the drawer (swipe-to-dismiss) */
+  dismissed: boolean;
+}
+
 export interface DrawerProps {
   /** Content rendered inside the drawer */
   children: ReactNode;
   /** Controls whether the drawer is open */
   open: boolean;
-  /** Callback to update the open state */
-  setOpen: (open: boolean) => void;
+  /**
+   * Callback to update the open state. Called with `false` on Escape, backdrop click,
+   * swipe-to-dismiss, `snapTo` a `0` snap point and `ref.close()`. Pass this and/or
+   * `onOpenChange`; when both are given both are called.
+   */
+  setOpen?: (open: boolean) => void;
+  /**
+   * Alias of `setOpen` using the Radix / vaul / shadcn naming (`onOpenChange`).
+   * Called with the same value as `setOpen`.
+   */
+  onOpenChange?: (open: boolean) => void;
   /** Initial size percentage (1-100) when opened (default: 100) */
   verticalRatio?: number;
   /**
@@ -62,8 +85,26 @@ export interface DrawerProps {
   onBackdropClick?: () => void;
   /** Close drawer on backdrop click when onBackdropClick is omitted (default: true) */
   closeOnBackdropClick?: boolean;
-  /** Close drawer when pressing Escape (default: true) */
+  /** Close drawer when pressing Escape (default: true). Ignored during IME composition. */
   closeOnEscape?: boolean;
+  /**
+   * When `false`, user gestures never close the drawer: Escape, backdrop click and
+   * swipe-to-dismiss are disabled (a release below the threshold settles on the smallest
+   * non-zero snap point). Programmatic `open={false}`, `ref.close()` and `snapTo` still work.
+   * A custom `onBackdropClick` is still called. (default: true)
+   */
+  dismissible?: boolean;
+  /**
+   * Only start drags from the built-in handle or elements with the `drawer-handle` /
+   * `draggable-react-drawer-handle` class; the panel body never drags. Useful for chat
+   * transcripts and other content where users select text. (default: false)
+   */
+  handleOnly?: boolean;
+  /**
+   * Element to focus when a focus-trapping drawer opens. By default the panel itself is
+   * focused, unless a child already took focus (for example via `autoFocus`).
+   */
+  initialFocus?: RefObject<HTMLElement | null>;
   /** Adjust drawer size when virtual keyboard / viewport resizes (default: true) */
   keyboardAware?: boolean;
   /** Edge from which the drawer slides in (default: 'bottom') */
@@ -127,6 +168,10 @@ export interface DrawerProps {
   onSnapPointChange?: (snapPoint: number, index: number) => void;
   /** Called after the closing transition completes */
   onCloseComplete?: () => void;
+  /** Called once per gesture when a drag actually starts moving the drawer */
+  onDragStart?: () => void;
+  /** Called when a drag that moved the drawer is released, before it settles */
+  onDragEnd?: (info: DrawerDragEndInfo) => void;
   'aria-label'?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;

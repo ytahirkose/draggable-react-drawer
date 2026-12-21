@@ -6,12 +6,14 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition
 } from 'react';
 import { createPortal } from 'react-dom';
 import { releaseBackgroundScale, updateBackgroundScale } from './backgroundScale';
 import { NestedDrawerContext, useNestedDrawerContext } from './nestedContext';
 import type {
+  DrawerDragEndInfo,
   DrawerPosition,
   DrawerProps,
   DrawerRef,
@@ -117,14 +119,32 @@ function buildSnapEntries(snapPoints: readonly number[] | undefined): SnapEntry[
 
 let scrollLockCount = 0;
 let savedBodyOverflow: string | null = null;
+let savedBodyPaddingRight: string | null = null;
+
+function getScrollbarWidth(): number {
+  if (typeof window === 'undefined' || !document.documentElement) {
+    return 0;
+  }
+  const width = window.innerWidth - document.documentElement.clientWidth;
+  return Number.isFinite(width) && width > 0 ? width : 0;
+}
 
 function acquireBodyScrollLock(): void {
   if (typeof document === 'undefined' || !document.body) {
     return;
   }
   if (scrollLockCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const body = document.body;
+    // Measure before hiding overflow: the classic scrollbar disappears once overflow is hidden
+    const scrollbarWidth = getScrollbarWidth();
+    savedBodyOverflow = body.style.overflow;
+    savedBodyPaddingRight = body.style.paddingRight;
+    body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      // Compensate for the removed scrollbar so page content does not shift horizontally
+      const base = savedBodyPaddingRight || '0px';
+      body.style.paddingRight = `calc(${base} + ${scrollbarWidth}px)`;
+    }
   }
   scrollLockCount += 1;
 }
@@ -136,7 +156,31 @@ function releaseBodyScrollLock(): void {
   scrollLockCount -= 1;
   if (scrollLockCount === 0) {
     document.body.style.overflow = savedBodyOverflow ?? '';
+    document.body.style.paddingRight = savedBodyPaddingRight ?? '';
     savedBodyOverflow = null;
+    savedBodyPaddingRight = null;
+  }
+}
+
+const noopSubscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
+/**
+ * `false` during SSR and while hydrating, `true` afterwards and for client-only renders.
+ * Lets the first client render match the server markup (which cannot measure the viewport).
+ */
+function useIsHydrated(): boolean {
+  return useSyncExternalStore(noopSubscribe, getClientSnapshot, getServerSnapshot);
+}
+
+function isDevEnvironment(): boolean {
+  try {
+    // Written as the literal `process.env.NODE_ENV` so bundlers (Vite, webpack, esbuild) can
+    // statically replace it; in a raw browser ESM context the ReferenceError is caught.
+    return process.env.NODE_ENV !== 'production';
+  } catch {
+    return false;
   }
 }
 
@@ -243,12 +287,41 @@ function isHiddenWithinContainer(el: HTMLElement, container: HTMLElement): boole
   return false;
 }
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'iframe',
+  'audio[controls]',
+  'video[controls]',
+  'summary',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]'
+].join(', ');
+
+function isInDisabledFieldset(el: HTMLElement, container: HTMLElement): boolean {
+  let current: HTMLElement | null = el.parentElement;
+  while (current && current !== container) {
+    if (current.tagName === 'FIELDSET' && current.hasAttribute('disabled')) {
+      // Controls inside the fieldset's first <legend> stay enabled
+      const legend = current.querySelector(':scope > legend');
+      return !(legend && legend.contains(el));
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
+/** Tabbable descendants in DOM order (negative `tabIndex`, disabled and hidden elements excluded). */
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  const selector =
-    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.tabIndex < 0) return false;
     if (el.hasAttribute('disabled')) return false;
     if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'hidden') return false;
+    if (isInDisabledFieldset(el, container)) return false;
     return !isHiddenWithinContainer(el, container);
   });
 }
@@ -398,6 +471,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       children,
       open,
       setOpen,
+      onOpenChange,
       verticalRatio = 100,
       snapPoints = DEFAULT_SNAP_POINTS,
       activeSnapPoint,
@@ -408,6 +482,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       onBackdropClick,
       closeOnBackdropClick = true,
       closeOnEscape = true,
+      dismissible = true,
+      handleOnly = false,
+      initialFocus,
       keyboardAware = true,
       position = 'bottom',
       draggable = true,
@@ -430,6 +507,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       onHeightChange,
       onSnapPointChange,
       onCloseComplete,
+      onDragStart,
+      onDragEnd,
       'aria-label': ariaLabel,
       'aria-labelledby': ariaLabelledBy,
       'aria-describedby': ariaDescribedBy
@@ -459,14 +538,55 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const openRef = useRef(open);
     openRef.current = open;
 
-    const setOpenRef = useRef(setOpen);
+    const setOpenPropRef = useRef(setOpen);
+    const onOpenChangeRef = useRef(onOpenChange);
     const onHeightChangeRef = useRef(onHeightChange);
     const onSnapPointChangeRef = useRef(onSnapPointChange);
     const onCloseCompleteRef = useRef(onCloseComplete);
-    setOpenRef.current = setOpen;
+    const onDragStartRef = useRef(onDragStart);
+    const onDragEndRef = useRef(onDragEnd);
+    const initialFocusRef = useRef(initialFocus);
+    setOpenPropRef.current = setOpen;
+    onOpenChangeRef.current = onOpenChange;
     onHeightChangeRef.current = onHeightChange;
     onSnapPointChangeRef.current = onSnapPointChange;
     onCloseCompleteRef.current = onCloseComplete;
+    onDragStartRef.current = onDragStart;
+    onDragEndRef.current = onDragEnd;
+    initialFocusRef.current = initialFocus;
+    // Stable dispatcher: calls `setOpen` and/or `onOpenChange` (Radix/vaul-style alias)
+    const setOpenRef = useRef((next: boolean) => {
+      setOpenPropRef.current?.(next);
+      onOpenChangeRef.current?.(next);
+    });
+
+    // Capture the element that had focus *before* this render opened the drawer. Children
+    // with `autoFocus` move focus during commit, before any effect of this component runs.
+    const openerElementRef = useRef<HTMLElement | null>(null);
+    const openerCapturedRef = useRef(false);
+    if (open && !openerCapturedRef.current && typeof document !== 'undefined') {
+      openerCapturedRef.current = true;
+      openerElementRef.current = document.activeElement as HTMLElement | null;
+    } else if (!open && openerCapturedRef.current) {
+      openerCapturedRef.current = false;
+    }
+
+    const isHydrated = useIsHydrated();
+    const dismissibleRef = useRef(dismissible);
+    dismissibleRef.current = dismissible;
+
+    const hasAccessibleName = Boolean(ariaLabel || ariaLabelledBy);
+    const warnedMissingLabelRef = useRef(false);
+    useEffect(() => {
+      if (!open || hasAccessibleName || warnedMissingLabelRef.current || !isDevEnvironment()) {
+        return;
+      }
+      warnedMissingLabelRef.current = true;
+      console.warn(
+        '[draggable-react-drawer] <Drawer> renders role="dialog" without an accessible name. ' +
+          'Pass `aria-label` or `aria-labelledby` so screen readers can announce it.'
+      );
+    }, [open, hasAccessibleName]);
 
     const [, startTransition] = useTransition();
     const [shouldRender, setShouldRender] = useState(open);
@@ -535,7 +655,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const effectiveDismissThreshold = Number.isFinite(dismissThreshold)
       ? Math.min(1, Math.max(0, dismissThreshold))
       : 0.25;
-    const reducedMotion = usePrefersReducedMotion();
+    // Before hydration completes, behave like the server (no media query) to avoid mismatches
+    const reducedMotion = usePrefersReducedMotion() && isHydrated;
     const reducedMotionRef = useRef(reducedMotion);
     reducedMotionRef.current = reducedMotion;
     const effectiveDuration = reducedMotion
@@ -1064,8 +1185,22 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       if (open && shouldRender && shouldTrapFocus) {
         if (!wasFocusedOnOpenRef.current) {
           wasFocusedOnOpenRef.current = true;
-          previousActiveElementRef.current = document.activeElement as HTMLElement | null;
-          panelRef.current?.focus();
+          const panel = panelRef.current;
+          const active = document.activeElement as HTMLElement | null;
+          const opener = openerElementRef.current;
+          // If a child (e.g. `autoFocus`) already took focus, restore to the original opener
+          previousActiveElementRef.current =
+            panel && active && panel.contains(active) && opener && !panel.contains(opener)
+              ? opener
+              : panel && active && panel.contains(active)
+                ? null
+                : active;
+          const requested = initialFocusRef.current?.current ?? null;
+          if (requested && panel && panel.contains(requested)) {
+            requested.focus();
+          } else if (!(panel && active && panel.contains(active))) {
+            panel?.focus();
+          }
         }
       } else if (!open && wasFocusedOnOpenRef.current) {
         wasFocusedOnOpenRef.current = false;
@@ -1099,8 +1234,16 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
-          // Only the topmost open drawer reacts to Escape (stacked drawers close one at a time)
-          if (!closeOnEscape || event.defaultPrevented || !isTopmostDrawer(drawerId)) {
+          // Only the topmost open drawer reacts to Escape (stacked drawers close one at a time).
+          // Escape during IME composition (CJK input) cancels the composition, not the drawer.
+          if (
+            !closeOnEscape ||
+            !dismissibleRef.current ||
+            event.defaultPrevented ||
+            event.isComposing ||
+            event.keyCode === 229 ||
+            !isTopmostDrawer(drawerId)
+          ) {
             return;
           }
           event.stopPropagation();
@@ -1191,10 +1334,21 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         Math.min(MAX_SPRING_VELOCITY, releaseVelocityPxPerMs * 1000)
       );
 
+      const emitDragEnd = (info: DrawerDragEndInfo) => {
+        onDragEndRef.current?.(info);
+      };
+
       // Swipe-to-dismiss (and dismissThreshold) only apply when 0 is one of the snap points
-      const hasZeroSnap = normalizedSnaps[0] === 0;
+      const hasZeroSnap = normalizedSnaps[0] === 0 && dismissibleRef.current;
       if (hasZeroSnap && (ratio <= effectiveDismissThreshold || releaseVelocityPxPerMs < -0.5)) {
         const zeroIdx = originalIndexOf(0);
+        emitDragEnd({
+          size: finalSize,
+          velocity: releaseVelocityPxPerSec,
+          snapPoint: 0,
+          snapIndex: zeroIdx,
+          dismissed: true
+        });
         activeRatioRef.current = 0;
         setActiveSnapIndex(zeroIdx >= 0 ? zeroIdx : null);
         onSnapPointChangeRef.current?.(0, zeroIdx);
@@ -1221,6 +1375,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       const idx = originalIndexOf(closest);
+      emitDragEnd({
+        size: finalSize,
+        velocity: releaseVelocityPxPerSec,
+        snapPoint: closest,
+        snapIndex: idx,
+        dismissed: false
+      });
       if (isSnapControlledRef.current) {
         // Controlled: report the release target, then settle onto the `activeSnapPoint`
         // the parent renders in response (or back onto the current one if unchanged).
@@ -1351,7 +1512,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             : 0.7 * instantVelocity + 0.3 * state.velocityPxPerMs;
         state.lastSampleTime = now;
         state.lastSampleSize = nextSize;
-        state.hasMoved = state.hasMoved || rawDelta !== 0;
+        if (!state.hasMoved && rawDelta !== 0) {
+          state.hasMoved = true;
+          onDragStartRef.current?.();
+        }
         state.latestSize = nextSize;
 
         updateSize(nextSize);
@@ -1427,21 +1591,24 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       if (!effectiveBackdrop) return;
       if (onBackdropClick) {
         onBackdropClick();
-      } else if (closeOnBackdropClick) {
+      } else if (closeOnBackdropClick && dismissible) {
         setOpenRef.current(false);
       }
-    }, [effectiveBackdrop, onBackdropClick, closeOnBackdropClick]);
+    }, [effectiveBackdrop, onBackdropClick, closeOnBackdropClick, dismissible]);
 
     if (!shouldRender) {
       return null;
     }
+
+    // Server markup cannot measure the viewport, so the hydration render uses size 0 as well
+    const renderedSize = isHydrated ? currentSize : 0;
 
     const sizeDimensionStyle: React.CSSProperties = isHorizontal
       ? {
           top: 0,
           bottom: 0,
           [position]: 0,
-          width: `${currentSize}px`,
+          width: `${renderedSize}px`,
           maxWidth: '100vw',
           height: '100%'
         }
@@ -1449,7 +1616,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           left: 0,
           right: 0,
           [position]: 0,
-          height: `${currentSize}px`,
+          height: `${renderedSize}px`,
           maxHeight: '100vh',
           width: '100%'
         };
@@ -1469,8 +1636,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const dataDragging = isDragging ? 'true' : 'false';
     const maxNonZeroSnap = normalizedSnaps[normalizedSnaps.length - 1] ?? 1;
     const expandedRatio =
-      currentSize > 0 && typeof window !== 'undefined'
-        ? currentSize / Math.max(1, getViewportSize(position))
+      renderedSize > 0 && typeof window !== 'undefined'
+        ? renderedSize / Math.max(1, getViewportSize(position))
         : open
           ? activeRatioRef.current
           : 0;
@@ -1587,7 +1754,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
               return;
             }
             const customHandle = isHandleTarget(e.target);
-            if (!customHandle && isInteractiveTarget(e.target)) {
+            if (!customHandle && (handleOnly || isInteractiveTarget(e.target))) {
               return;
             }
             beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
@@ -1603,7 +1770,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
               return;
             }
             const customHandle = isHandleTarget(e.target);
-            if (!customHandle && isInteractiveTarget(e.target)) {
+            if (!customHandle && (handleOnly || isInteractiveTarget(e.target))) {
               return;
             }
             beginGesture(
