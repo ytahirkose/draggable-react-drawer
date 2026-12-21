@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-21
+
+### Added
+- **`onOpenChange`** — Radix / vaul / shadcn-style alias of `setOpen`. `setOpen` is now optional; when both are passed both are called.
+- **`dismissible`** (default `true`) — `false` ignores Escape, backdrop click and swipe-to-dismiss (a low release settles on the smallest non-zero snap point). `open={false}`, `ref.close()`, `snapTo` and a custom `onBackdropClick` still work.
+- **`handleOnly`** (default `false`) — drags start only from the built-in handle or `.drawer-handle` / `.draggable-react-drawer-handle` elements, so body text stays selectable (chat transcripts, code).
+- **`initialFocus`** — ref of the element to focus when a focus-trapping drawer opens.
+- **`onDragStart` / `onDragEnd`** — gesture lifecycle callbacks; `onDragEnd` receives `DrawerDragEndInfo` (`size`, `velocity` in px/s, `snapPoint`, `snapIndex`, `dismissed`). New exported type `DrawerDragEndInfo`.
+- Development-only `console.warn` when the dialog has no `aria-label` / `aria-labelledby`, or when an open drawer has neither `setOpen` nor `onOpenChange`.
+- `npm run test:dist` smoke test for the built bundles; CI now runs Node 20/22/24 × React 18/19 and `npm pack --dry-run`.
+- Docs: AI assistant / streaming chat recipe and a vaul migration table (GUIDE, llms.txt, SKILL.md).
+
+### Fixed
+- **SSR hydration mismatch:** drawers rendered with `open={true}` on the server caused a `style` attribute mismatch on hydration (server size `0` vs measured client size; also the reduced-motion transition). The hydration render now matches the server markup and animates afterwards.
+- **`autoFocus` children lost focus:** opening a focus-trapping drawer moved focus from a child's `autoFocus` element to the panel, and closing restored focus to that child instead of the opener. Focus now stays on the child and returns to the real opener.
+- **Focus trap wrap-around:** elements with a negative `tabIndex` (e.g. `<a href tabIndex={-1}>`) and controls inside a disabled `<fieldset>` were treated as first/last tabbable, letting `Tab` escape the drawer. `iframe`, `summary`, `audio`/`video[controls]` and `contenteditable` are now recognised as tabbable.
+- **Escape during IME composition** (Chinese / Japanese / Korean input) closed the drawer; it is now ignored while composing.
+- **Layout shift on scroll lock:** locking body scroll removed the scrollbar and shifted the page; `padding-right` now compensates for the scrollbar width and is restored on unlock.
+
 ## [2.5.0] - 2026-12-20
 
 ### Added

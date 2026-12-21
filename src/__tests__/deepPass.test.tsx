@@ -332,5 +332,17 @@ describe('v2.6 regression tests', () => {
       unmount();
       warn.mockRestore();
     });
+
+    it('warns when neither setOpen nor onOpenChange is provided', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const { unmount } = render(
+        <Drawer open aria-label="no handler">
+          content
+        </Drawer>
+      );
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('onOpenChange'))).toBe(true);
+      unmount();
+      warn.mockRestore();
+    });
   });
 });

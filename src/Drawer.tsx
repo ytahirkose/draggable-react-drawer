@@ -588,6 +588,19 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       );
     }, [open, hasAccessibleName]);
 
+    const hasOpenHandler = Boolean(setOpen || onOpenChange);
+    const warnedMissingHandlerRef = useRef(false);
+    useEffect(() => {
+      if (!open || hasOpenHandler || warnedMissingHandlerRef.current || !isDevEnvironment()) {
+        return;
+      }
+      warnedMissingHandlerRef.current = true;
+      console.warn(
+        '[draggable-react-drawer] <Drawer open> has neither `setOpen` nor `onOpenChange`, so ' +
+          'Escape, backdrop clicks and swipe-to-dismiss cannot close it. Pass `onOpenChange={setOpen}`.'
+      );
+    }, [open, hasOpenHandler]);
+
     const [, startTransition] = useTransition();
     const [shouldRender, setShouldRender] = useState(open);
     const shouldRenderRef = useRef(open);
