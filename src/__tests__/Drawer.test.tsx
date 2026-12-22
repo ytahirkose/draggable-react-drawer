@@ -4,6 +4,16 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import Drawer from '../Drawer';
 import type { DrawerRef } from '../types';
 
+// Restores window.matchMedia after a test mock. Deleting (rather than redefining with `value: undefined`)
+// matters on Node 18, where redefining a vm-context global with `undefined` keeps the old mock.
+function restoreMatchMedia(original: typeof window.matchMedia | undefined): void {
+  if (typeof original === 'function') {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+  } else {
+    delete (window as { matchMedia?: unknown }).matchMedia;
+  }
+}
+
 describe('Drawer Component', () => {
   const defaultProps = {
     open: false,
@@ -888,10 +898,7 @@ describe('Drawer Component', () => {
         expect(ref.current?.element).toHaveStyle('height: 800px');
         expect(ref.current?.element).toHaveStyle('transition: height 0ms ease-in-out');
       } finally {
-        Object.defineProperty(window, 'matchMedia', {
-          configurable: true,
-          value: origMatchMedia
-        });
+        restoreMatchMedia(origMatchMedia);
       }
     });
 
@@ -1247,10 +1254,7 @@ describe('Drawer Component', () => {
         expect(removeEventListener).toHaveBeenCalledWith('change', expect.any(Function));
         expect(listeners.size).toBe(0);
       } finally {
-        Object.defineProperty(window, 'matchMedia', {
-          configurable: true,
-          value: origMatchMedia
-        });
+        restoreMatchMedia(origMatchMedia);
       }
     });
 
@@ -1988,10 +1992,7 @@ describe('Drawer Component', () => {
         expect(backdrop).toHaveAttribute('data-state', 'closed');
         expect(backdrop).toHaveStyle('pointer-events: none');
       } finally {
-        Object.defineProperty(window, 'matchMedia', {
-          configurable: true,
-          value: origMatchMedia
-        });
+        restoreMatchMedia(origMatchMedia);
       }
     });
 
@@ -2279,10 +2280,7 @@ describe('Drawer Component', () => {
         expect(rootDialog).toHaveAttribute('data-nested-open', 'true');
         expect(rootDialog.style.transform).toBe('');
       } finally {
-        Object.defineProperty(window, 'matchMedia', {
-          configurable: true,
-          value: origMatchMedia
-        });
+        restoreMatchMedia(origMatchMedia);
       }
     });
 
@@ -2452,10 +2450,7 @@ describe('Drawer Component', () => {
         );
         expect(wrapper.style.transform).toBe('');
       } finally {
-        Object.defineProperty(window, 'matchMedia', {
-          configurable: true,
-          value: origMatchMedia
-        });
+        restoreMatchMedia(origMatchMedia);
         wrapper.remove();
       }
     });
