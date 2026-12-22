@@ -1,6 +1,6 @@
 // Smoke-tests the built bundles: both entry points load, export the public API,
 // start with the "use client" directive, and report their gzip size.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 
@@ -27,12 +27,9 @@ for (const file of ['dist/index.js', 'dist/index.cjs']) {
   check(source.toString('utf8').startsWith('"use client";'), `${file}: missing "use client" banner`);
   console.log(`${file}: ${source.length} B, ${gzipSync(source, { level: 9 }).length} B gzip`);
 
-  // The banner occupies line 1, so the source map's first line must be empty (mappings start with
-  // ';') and the minified code on line 2 must be mapped. sourcesContent is not shipped.
-  const map = JSON.parse(readFileSync(new URL(`../${file}.map`, import.meta.url), 'utf8'));
-  const lines = map.mappings.split(';');
-  check(lines[0] === '' && lines[1] !== '', `${file}.map: mappings not offset for the "use client" banner`);
-  check(map.sourcesContent === undefined, `${file}.map: sourcesContent should not be published`);
+  // Published bundles carry no source maps (src/ is not published, so they could not resolve)
+  check(!/sourceMappingURL/.test(source.toString('utf8')), `${file}: unexpected sourceMappingURL comment`);
+  check(!existsSync(new URL(`../${file}.map`, import.meta.url)), `${file}.map: source maps should not be built for publishing`);
 }
 
 const dts = readFileSync(new URL('../dist/index.d.ts', import.meta.url), 'utf8');
@@ -42,6 +39,7 @@ for (const name of [
   'DrawerDragEndInfo',
   'DrawerFastSwipeDismiss',
   'SnapPointValue',
+  'SnapPointInput',
   'onOpenChange',
   'onOpenChangeComplete',
   'dismissible',

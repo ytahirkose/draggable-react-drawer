@@ -73,6 +73,7 @@
   },
   "files": [
     "dist",
+    "!dist/**/*.map",
     "llms.txt",
     "AGENTS.md",
     "SECURITY.md",

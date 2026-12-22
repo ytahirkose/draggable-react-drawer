@@ -1,8 +1,12 @@
 name: Release
 
-# Manual only. Runs the full gate and `npm publish --dry-run` unless `dry_run` is unchecked;
-# a real publish uses npm provenance (requires the package to trust this workflow on npm, or an
-# NPM_TOKEN secret).
+# Manual only, dry run by default.
+# - `verify` runs the full gate without any publish credentials or OIDC permission.
+# - `publish` (needs verify) gets `id-token: write` and NPM_TOKEN, installs with
+#   `--ignore-scripts`, and refuses a real publish unless the run is on `main` or a `v*` tag
+#   matching package.json; any run fails if that version is already on npm.
+# A real publish uses npm provenance: trust this workflow as a publisher on npm, or set NPM_TOKEN.
+# Actions are pinned by commit SHA (tag in the trailing comment).
 on:
   workflow_dispatch:
     inputs:
@@ -13,20 +17,18 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           cache: npm
 
       - name: Install dependencies
@@ -35,12 +37,60 @@ jobs:
       - name: Type-check, lint, test, build, smoke-test
         run: npm run type-check && npm run lint && npm test && npm run build && npm run test:dist
 
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Check ref and version
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          echo "package: $NAME@$VERSION (ref: $REF)"
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ "$REF" != "refs/heads/main" ] && [ "$REF_TYPE" != "tag" ]; then
+              echo "::error::A real publish must run on main or a v* tag (got $REF)"; exit 1
+            fi
+            if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$VERSION" ]; then
+              echo "::error::Tag $REF_NAME does not match package.json version v$VERSION"; exit 1
+            fi
+          fi
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "::error::$NAME@$VERSION is already on npm"; exit 1
+          fi
+          case "$VERSION" in
+            *-*) echo "NPM_DIST_TAG=next" >> "$GITHUB_ENV" ;;
+            *) echo "NPM_DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+          esac
+
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build && npm run test:dist
+
       - name: Publish (dry run)
         if: ${{ inputs.dry_run }}
-        run: npm publish --dry-run --provenance --access public
+        run: npm publish --dry-run --provenance --access public --tag "$NPM_DIST_TAG" --ignore-scripts
 
       - name: Publish
         if: ${{ !inputs.dry_run }}
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
