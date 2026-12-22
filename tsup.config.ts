@@ -17,12 +17,23 @@ export default defineConfig({
   external: ['react', 'react-dom', 'react/jsx-runtime'],
   async onSuccess() {
     // Rollup tree-shaking drops esbuild's "use client" banner, so prepend it after the build.
+    // Prepending a line shifts the generated code down by one, so the source map gets an empty
+    // first line (a leading ';' in `mappings`). `sourcesContent` is dropped to keep the tarball small.
     const { readFile, writeFile } = await import('node:fs/promises');
     for (const file of ['dist/index.js', 'dist/index.cjs']) {
       const content = await readFile(file, 'utf8');
-      if (!content.startsWith('"use client"')) {
-        await writeFile(file, `"use client";
-${content}`, 'utf8');
+      if (content.startsWith('"use client"')) {
+        continue;
+      }
+      await writeFile(file, `"use client";\n${content}`, 'utf8');
+      const mapFile = `${file}.map`;
+      try {
+        const map = JSON.parse(await readFile(mapFile, 'utf8'));
+        map.mappings = `;${map.mappings}`;
+        delete map.sourcesContent;
+        await writeFile(mapFile, JSON.stringify(map), 'utf8');
+      } catch {
+        // No source map (e.g. sourcemap disabled): nothing to adjust
       }
     }
   }

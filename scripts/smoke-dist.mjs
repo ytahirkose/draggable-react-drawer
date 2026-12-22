@@ -26,6 +26,13 @@ for (const file of ['dist/index.js', 'dist/index.cjs']) {
   const source = readFileSync(new URL(`../${file}`, import.meta.url));
   check(source.toString('utf8').startsWith('"use client";'), `${file}: missing "use client" banner`);
   console.log(`${file}: ${source.length} B, ${gzipSync(source, { level: 9 }).length} B gzip`);
+
+  // The banner occupies line 1, so the source map's first line must be empty (mappings start with
+  // ';') and the minified code on line 2 must be mapped. sourcesContent is not shipped.
+  const map = JSON.parse(readFileSync(new URL(`../${file}.map`, import.meta.url), 'utf8'));
+  const lines = map.mappings.split(';');
+  check(lines[0] === '' && lines[1] !== '', `${file}.map: mappings not offset for the "use client" banner`);
+  check(map.sourcesContent === undefined, `${file}.map: sourcesContent should not be published`);
 }
 
 const dts = readFileSync(new URL('../dist/index.d.ts', import.meta.url), 'utf8');
