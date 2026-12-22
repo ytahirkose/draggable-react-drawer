@@ -176,6 +176,13 @@ export interface DrawerProps {
   onSnapPointChange?: (snapPoint: number, index: number) => void;
   /** Called after the closing transition completes */
   onCloseComplete?: () => void;
+  /**
+   * Called once the drawer finishes opening or closing (Base UI naming): `true` after the
+   * opening transition or spring settles (or as soon as a drag, `snapTo`, `setHeight` or a
+   * controlled `activeSnapPoint` change takes over), `false` right after `onCloseComplete`.
+   * A close that interrupts an opening drawer only reports `false`.
+   */
+  onOpenChangeComplete?: (open: boolean) => void;
   /** Called once per gesture when a drag actually starts moving the drawer */
   onDragStart?: () => void;
   /** Called when a drag that moved the drawer is released, before it settles */

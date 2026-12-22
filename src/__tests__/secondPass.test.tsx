@@ -359,4 +359,101 @@ describe('v2.7 regression tests', () => {
       }
     });
   });
+
+  describe('onOpenChangeComplete', () => {
+    function Sheet(props: Partial<React.ComponentProps<typeof Drawer>> & { open: boolean }) {
+      return (
+        <Drawer setOpen={() => {}} aria-label="Complete" {...props}>
+          <div>c</div>
+        </Drawer>
+      );
+    }
+
+    it('fires true after the opening transition and false after onCloseComplete', () => {
+      const calls: string[] = [];
+      const onOpenChangeComplete = (o: boolean) => calls.push(`complete:${o}`);
+      const onCloseComplete = () => calls.push('closeComplete');
+      const { rerender } = render(<Sheet open={false} onOpenChangeComplete={onOpenChangeComplete} onCloseComplete={onCloseComplete} />);
+      rerender(<Sheet open onOpenChangeComplete={onOpenChangeComplete} onCloseComplete={onCloseComplete} />);
+      flush(250);
+      expect(calls).toEqual([]);
+      flush(100);
+      expect(calls).toEqual(['complete:true']);
+
+      // A prop change while open is not a new open cycle
+      rerender(<Sheet open verticalRatio={50} onOpenChangeComplete={onOpenChangeComplete} onCloseComplete={onCloseComplete} />);
+      flush(400);
+      expect(calls).toEqual(['complete:true']);
+
+      rerender(<Sheet open={false} onOpenChangeComplete={onOpenChangeComplete} onCloseComplete={onCloseComplete} />);
+      flush(400);
+      expect(calls).toEqual(['complete:true', 'closeComplete', 'complete:false']);
+    });
+
+    it('reports only false when a close interrupts the opening transition', () => {
+      const onOpenChangeComplete = jest.fn();
+      const { rerender } = render(<Sheet open={false} onOpenChangeComplete={onOpenChangeComplete} />);
+      rerender(<Sheet open onOpenChangeComplete={onOpenChangeComplete} />);
+      flush(100);
+      rerender(<Sheet open={false} onOpenChangeComplete={onOpenChangeComplete} />);
+      flush(600);
+      expect(onOpenChangeComplete.mock.calls).toEqual([[false]]);
+    });
+
+    it('fires true when the spring settles, once under StrictMode', () => {
+      const onOpenChangeComplete = jest.fn();
+      const { rerender } = render(
+        <StrictMode>
+          <Sheet open={false} spring onOpenChangeComplete={onOpenChangeComplete} />
+        </StrictMode>
+      );
+      rerender(
+        <StrictMode>
+          <Sheet open spring onOpenChangeComplete={onOpenChangeComplete} />
+        </StrictMode>
+      );
+      flush(2000);
+      expect(onOpenChangeComplete.mock.calls).toEqual([[true]]);
+
+      const strictMount = jest.fn();
+      render(
+        <StrictMode>
+          <Sheet open onOpenChangeComplete={strictMount} />
+        </StrictMode>
+      );
+      flush(400);
+      expect(strictMount.mock.calls).toEqual([[true]]);
+    });
+
+    it('fires true immediately when snapTo takes over, and never after unmount', () => {
+      const ref = React.createRef<DrawerRef>();
+      const onOpenChangeComplete = jest.fn();
+      const { rerender, unmount } = render(
+        <Drawer ref={ref} open={false} setOpen={() => {}} aria-label="S" snapPoints={[0, 0.5, 1]} onOpenChangeComplete={onOpenChangeComplete}>
+          <div>c</div>
+        </Drawer>
+      );
+      rerender(
+        <Drawer ref={ref} open setOpen={() => {}} aria-label="S" snapPoints={[0, 0.5, 1]} onOpenChangeComplete={onOpenChangeComplete}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(10);
+      act(() => {
+        ref.current?.snapTo(1);
+      });
+      expect(onOpenChangeComplete.mock.calls).toEqual([[true]]);
+      flush(1000);
+      expect(onOpenChangeComplete).toHaveBeenCalledTimes(1);
+
+      const late = jest.fn();
+      const second = render(<Sheet open={false} onOpenChangeComplete={late} />);
+      second.rerender(<Sheet open onOpenChangeComplete={late} />);
+      flush(10);
+      second.unmount();
+      unmount();
+      flush(1000);
+      expect(late).not.toHaveBeenCalled();
+    });
+  });
 });

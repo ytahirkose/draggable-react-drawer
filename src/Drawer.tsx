@@ -522,6 +522,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       onHeightChange,
       onSnapPointChange,
       onCloseComplete,
+      onOpenChangeComplete,
       onDragStart,
       onDragEnd,
       'aria-label': ariaLabel,
@@ -560,6 +561,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const onHeightChangeRef = useRef(onHeightChange);
     const onSnapPointChangeRef = useRef(onSnapPointChange);
     const onCloseCompleteRef = useRef(onCloseComplete);
+    const onOpenChangeCompleteRef = useRef(onOpenChangeComplete);
     const onDragStartRef = useRef(onDragStart);
     const onDragEndRef = useRef(onDragEnd);
     const initialFocusRef = useRef(initialFocus);
@@ -568,6 +570,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     onHeightChangeRef.current = onHeightChange;
     onSnapPointChangeRef.current = onSnapPointChange;
     onCloseCompleteRef.current = onCloseComplete;
+    onOpenChangeCompleteRef.current = onOpenChangeComplete;
     onDragStartRef.current = onDragStart;
     onDragEndRef.current = onDragEnd;
     initialFocusRef.current = initialFocus;
@@ -823,6 +826,26 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     // Last size passed to `onHeightChange`, so unchanged sizes (resize events without a
     // viewport change, drags clamped at the maximum snap) are not reported again.
     const lastReportedSizeRef = useRef<number | null>(null);
+    // `onOpenChangeComplete(true)` bookkeeping: one call per open cycle, once the opening
+    // transition or spring settles (or a drag / snapTo / setHeight takes over before that).
+    const openCycleActiveRef = useRef(false);
+    const openCompletePendingRef = useRef(false);
+    const openCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const clearOpenCompleteTimer = useCallback(() => {
+      if (openCompleteTimerRef.current !== null) {
+        clearTimeout(openCompleteTimerRef.current);
+        openCompleteTimerRef.current = null;
+      }
+    }, []);
+    const flushOpenComplete = useCallback(() => {
+      clearOpenCompleteTimer();
+      if (!openCompletePendingRef.current || !openRef.current) {
+        return;
+      }
+      openCompletePendingRef.current = false;
+      onOpenChangeCompleteRef.current?.(true);
+    }, [clearOpenCompleteTimer]);
+
     const updateSize = useCallback((nextSize: number) => {
       if (!Number.isFinite(nextSize)) {
         return;
@@ -964,6 +987,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
         cancelOpenRaf();
+        flushOpenComplete();
         const snap = entry.value;
         if (isSnapControlledRef.current && snap !== 0) {
           // Controlled: notify the parent and settle onto the next `activeSnapPoint` it renders
@@ -986,7 +1010,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setOpenRef.current(false);
         }
       },
-      [snapEntries, position, cancelOpenRaf, canAnimateWithSpring, startSpringAnimation, updateSize]
+      [
+        snapEntries,
+        position,
+        cancelOpenRaf,
+        flushOpenComplete,
+        canAnimateWithSpring,
+        startSpringAnimation,
+        updateSize
+      ]
     );
 
     useImperativeHandle(
@@ -1000,6 +1032,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             return;
           }
           cancelOpenRaf();
+          flushOpenComplete();
           stopSpringAnimation();
           const viewport = getViewportSize(position);
           if (viewport > 0) {
@@ -1015,7 +1048,16 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return panelRef.current;
         }
       }),
-      [open, position, snapEntries, cancelOpenRaf, stopSpringAnimation, updateSize, snapTo]
+      [
+        open,
+        position,
+        snapEntries,
+        cancelOpenRaf,
+        flushOpenComplete,
+        stopSpringAnimation,
+        updateSize,
+        snapTo
+      ]
     );
 
     // Handle open/close lifecycle & exit animation
@@ -1029,12 +1071,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         shouldRenderRef.current = false;
         setShouldRender(false);
         onCloseCompleteRef.current?.();
+        onOpenChangeCompleteRef.current?.(false);
       };
 
       if (open) {
         shouldRenderRef.current = true;
         setShouldRender(true);
         pendingCloseVelocityRef.current = 0;
+        if (!openCycleActiveRef.current) {
+          openCycleActiveRef.current = true;
+          openCompletePendingRef.current = true;
+        }
         // Cancel any in-flight close spring callback so rapid close -> reopen cannot unmount the panel
         if (springTargetRef.current === 0) {
           stopSpringAnimation();
@@ -1054,9 +1101,14 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           if (!openRef.current) {
             return;
           }
+          const springOpen = canAnimateWithSpring();
+          if (!springOpen && openCompletePendingRef.current) {
+            clearOpenCompleteTimer();
+            openCompleteTimerRef.current = setTimeout(flushOpenComplete, effectiveDurationRef.current);
+          }
           startTransition(() => {
-            if (canAnimateWithSpring()) {
-              startSpringAnimation(target, 0);
+            if (springOpen) {
+              startSpringAnimation(target, 0, flushOpenComplete);
             } else {
               updateSize(target);
             }
@@ -1070,6 +1122,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
       } else if (shouldRenderRef.current) {
         cancelOpenRaf();
+        openCycleActiveRef.current = false;
+        openCompletePendingRef.current = false;
+        clearOpenCompleteTimer();
         setActiveSnapIndex(findSnapIndexForValue(snapEntriesRef.current, 0));
         if (canAnimateWithSpring()) {
           if (springRafRef.current !== null && springTargetRef.current === 0) {
@@ -1088,6 +1143,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       return () => {
         cancelOpenRaf();
+        clearOpenCompleteTimer();
         if (closeTimer !== undefined) clearTimeout(closeTimer);
       };
     }, [
@@ -1095,6 +1151,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       verticalRatio,
       position,
       cancelOpenRaf,
+      clearOpenCompleteTimer,
+      flushOpenComplete,
       canAnimateWithSpring,
       startSpringAnimation,
       stopSpringAnimation,
@@ -1130,6 +1188,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (springRafRef.current === null && currentSizeRef.current === target) {
           return;
         }
+        // A controlled snap change takes over any opening animation still in flight
+        flushOpenComplete();
         if (canAnimateWithSpring()) {
           startSpringAnimation(target, velocity);
         } else {
@@ -1137,6 +1197,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
       }
     }, [
+      flushOpenComplete,
       activeSnapPoint,
       snapSettleRequest,
       open,
@@ -1485,6 +1546,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       ) => {
         if (!draggable || hasNestedOpenRef.current) return;
         cancelOpenRaf();
+        flushOpenComplete();
         stopSpringAnimation();
 
         const coord = isHorizontal ? clientX : clientY;
@@ -1519,7 +1581,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setIsDragging(true);
         }
       },
-      [draggable, isHorizontal, nestedScroll, cancelOpenRaf, stopSpringAnimation]
+      [draggable, isHorizontal, nestedScroll, cancelOpenRaf, flushOpenComplete, stopSpringAnimation]
     );
 
     const moveDrag = useCallback(
