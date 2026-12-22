@@ -29,6 +29,10 @@ const DEFAULT_SPRING: Required<SpringConfig> = {
   mass: 1
 };
 const MAX_SPRING_VELOCITY = 4000;
+/** Release speed (px/ms) above which a drag counts as a flick */
+const FLICK_VELOCITY_PX_PER_MS = 0.5;
+/** Tolerance when comparing a release ratio with a snap point */
+const SNAP_EPSILON = 0.001;
 
 interface ResolvedSpringConfig {
   stiffness: number;
@@ -498,6 +502,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       closeOnEscape = true,
       dismissible = true,
       handleOnly = false,
+      fastSwipeDismiss = 'lowest',
       unstyled = false,
       initialFocus,
       keyboardAware = true,
@@ -594,6 +599,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const isHydrated = useIsHydrated();
     const dismissibleRef = useRef(dismissible);
     dismissibleRef.current = dismissible;
+    const fastSwipeDismissRef = useRef(fastSwipeDismiss);
+    fastSwipeDismissRef.current = fastSwipeDismiss;
 
     const hasAccessibleName = Boolean(ariaLabel || ariaLabelledBy);
     const warnedMissingLabelRef = useRef(false);
@@ -1467,7 +1474,37 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
       // Swipe-to-dismiss (and dismissThreshold) only apply when 0 is one of the snap points
       const hasZeroSnap = normalizedSnaps[0] === 0 && dismissibleRef.current;
-      if (hasZeroSnap && (ratio <= effectiveDismissThreshold || releaseVelocityPxPerMs < -0.5)) {
+      const nonZeroSnaps = normalizedSnaps.filter((s) => s > 0);
+      const candidates = nonZeroSnaps.length > 0 ? nonZeroSnaps : normalizedSnaps;
+      const isFlickDown = releaseVelocityPxPerMs < -FLICK_VELOCITY_PX_PER_MS;
+      const isFlickUp = releaseVelocityPxPerMs > FLICK_VELOCITY_PX_PER_MS;
+      const sequential = fastSwipeDismissRef.current !== 'any';
+      // Sequential mode: a fast flick moves to the next snap point beyond the release position
+      // in the flick direction; it only dismisses when no non-zero snap point lies below.
+      let flickTarget: number | null = null;
+      if (sequential && isFlickDown) {
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          if (candidates[i] > 0 && candidates[i] < ratio - SNAP_EPSILON) {
+            flickTarget = candidates[i];
+            break;
+          }
+        }
+      } else if (sequential && isFlickUp) {
+        for (let i = 0; i < candidates.length; i++) {
+          if (candidates[i] > ratio + SNAP_EPSILON) {
+            flickTarget = candidates[i];
+            break;
+          }
+        }
+        if (flickTarget === null) {
+          flickTarget = candidates[candidates.length - 1];
+        }
+      }
+      const shouldDismiss =
+        hasZeroSnap &&
+        !isFlickUp &&
+        (ratio <= effectiveDismissThreshold || (isFlickDown && flickTarget === null));
+      if (shouldDismiss) {
         const zeroIdx = originalIndexOf(0);
         emitDragEnd({
           size: finalSize,
@@ -1489,15 +1526,20 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
 
-      const nonZeroSnaps = normalizedSnaps.filter((s) => s > 0);
-      const candidates = nonZeroSnaps.length > 0 ? nonZeroSnaps : normalizedSnaps;
       let closest = candidates[0];
-      let minDiff = Math.abs(ratio - closest);
-      for (const candidate of candidates) {
-        const diff = Math.abs(ratio - candidate);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = candidate;
+      if (flickTarget !== null) {
+        closest = flickTarget;
+      } else if (sequential && isFlickDown) {
+        // Flick toward the edge with nothing lower to land on (not dismissible): lowest snap
+        closest = candidates[0];
+      } else {
+        let minDiff = Math.abs(ratio - closest);
+        for (const candidate of candidates) {
+          const diff = Math.abs(ratio - candidate);
+          if (diff < minDiff) {
+            minDiff = diff;
+            closest = candidate;
+          }
         }
       }
 

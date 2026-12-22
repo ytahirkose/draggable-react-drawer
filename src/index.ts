@@ -2,6 +2,7 @@ import Drawer from './Drawer';
 import { NestedDrawerContext } from './nestedContext';
 import type {
   DrawerDragEndInfo,
+  DrawerFastSwipeDismiss,
   DrawerModalMode,
   DrawerPosition,
   DrawerProps,
@@ -15,6 +16,7 @@ import type {
 export { Drawer, NestedDrawerContext };
 export type {
   DrawerDragEndInfo,
+  DrawerFastSwipeDismiss,
   DrawerModalMode,
   DrawerPosition,
   DrawerProps,

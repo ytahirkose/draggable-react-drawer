@@ -456,4 +456,133 @@ describe('v2.7 regression tests', () => {
       expect(late).not.toHaveBeenCalled();
     });
   });
+
+  describe('fast flicks (fastSwipeDismiss)', () => {
+    // Opens at `startRatio` of the 800px viewport, waits `ms`, moves the handle by `dy` and
+    // releases immediately: release speed = |dy| / ms px/ms.
+    function flick({
+      snapPoints,
+      startRatio,
+      dy,
+      ms,
+      extra = {}
+    }: {
+      snapPoints: number[];
+      startRatio: number;
+      dy: number;
+      ms: number;
+      extra?: Partial<React.ComponentProps<typeof Drawer>>;
+    }) {
+      const setOpen = jest.fn();
+      const onSnapPointChange = jest.fn();
+      const onDragEnd = jest.fn();
+      const utils = render(
+        <Drawer
+          open
+          setOpen={setOpen}
+          aria-label="Flick"
+          snapPoints={snapPoints}
+          defaultSnapPoint={startRatio}
+          onSnapPointChange={onSnapPointChange}
+          onDragEnd={onDragEnd}
+          {...extra}
+        >
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      const handle = screen.getByTestId('drawer-handle');
+      fireEvent.mouseDown(handle, { button: 0, clientY: 400 });
+      act(() => {
+        jest.advanceTimersByTime(ms);
+      });
+      fireEvent.mouseMove(window, { clientY: 400 + dy });
+      fireEvent.mouseUp(window);
+      return { setOpen, onSnapPointChange, onDragEnd, ...utils };
+    }
+
+    it('a quick downward flick from the top snap point steps to the next lower point', () => {
+      const { setOpen, onSnapPointChange, onDragEnd } = flick({ snapPoints: [0, 0.5, 1], startRatio: 1, dy: 60, ms: 100 });
+      expect(setOpen).not.toHaveBeenCalledWith(false);
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.5, 1);
+      expect(onDragEnd).toHaveBeenCalledWith(expect.objectContaining({ snapPoint: 0.5, snapIndex: 1, dismissed: false }));
+    });
+
+    it('a quick downward flick from the lowest non-zero snap point dismisses', () => {
+      const { setOpen, onDragEnd } = flick({ snapPoints: [0, 0.5, 1], startRatio: 0.5, dy: 60, ms: 100 });
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(onDragEnd).toHaveBeenCalledWith(expect.objectContaining({ dismissed: true }));
+    });
+
+    it('a quick upward flick steps to the next higher point instead of the nearest', () => {
+      const { onSnapPointChange } = flick({ snapPoints: [0, 0.25, 0.5, 1], startRatio: 0.25, dy: -60, ms: 100 });
+      // released at 0.325 (nearest would be 0.25)
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.5, 2);
+    });
+
+    it('treats a release just below the flick threshold as a slow drag (nearest point)', () => {
+      // 0.4 px/ms (< 0.5): down 40px from 800 -> 0.95, nearest is 1
+      const down = flick({ snapPoints: [0, 0.5, 1], startRatio: 1, dy: 40, ms: 100 });
+      expect(down.setOpen).not.toHaveBeenCalled();
+      expect(down.onSnapPointChange).toHaveBeenLastCalledWith(1, 2);
+      down.unmount();
+      // 0.4 px/ms upward from 0.25: released at 0.3, nearest 0.25
+      const up = flick({ snapPoints: [0, 0.25, 0.5, 1], startRatio: 0.25, dy: -40, ms: 100 });
+      expect(up.onSnapPointChange).toHaveBeenLastCalledWith(0.25, 1);
+    });
+
+    it('treats a release just above the flick threshold as a flick', () => {
+      // 0.6 px/ms: down 60px from 0.75 -> 0.675, next lower is 0.5
+      const down = flick({ snapPoints: [0, 0.5, 0.75, 1], startRatio: 0.75, dy: 60, ms: 100 });
+      expect(down.onSnapPointChange).toHaveBeenLastCalledWith(0.5, 1);
+      down.unmount();
+      const up = flick({ snapPoints: [0, 0.5, 0.75, 1], startRatio: 0.5, dy: -60, ms: 100 });
+      expect(up.onSnapPointChange).toHaveBeenLastCalledWith(0.75, 2);
+    });
+
+    it('single snap point drawers: dismiss with 0, stay without 0 or when not dismissible', () => {
+      const withZero = flick({ snapPoints: [0, 1], startRatio: 1, dy: 60, ms: 100 });
+      expect(withZero.setOpen).toHaveBeenCalledWith(false);
+      withZero.unmount();
+
+      const noZero = flick({ snapPoints: [1], startRatio: 1, dy: 60, ms: 100 });
+      expect(noZero.setOpen).not.toHaveBeenCalled();
+      expect(noZero.onSnapPointChange).toHaveBeenLastCalledWith(1, 0);
+      noZero.unmount();
+
+      const notDismissible = flick({ snapPoints: [0, 0.5, 1], startRatio: 0.5, dy: 60, ms: 100, extra: { dismissible: false } });
+      expect(notDismissible.setOpen).not.toHaveBeenCalled();
+      expect(notDismissible.onSnapPointChange).toHaveBeenLastCalledWith(0.5, 1);
+      notDismissible.unmount();
+
+      const up = flick({ snapPoints: [0, 1], startRatio: 1, dy: -60, ms: 100 });
+      expect(up.setOpen).not.toHaveBeenCalled();
+      expect(up.onSnapPointChange).toHaveBeenLastCalledWith(1, 1);
+    });
+
+    it('fastSwipeDismiss="any" keeps the 2.6 behaviour', () => {
+      const down = flick({ snapPoints: [0, 0.5, 1], startRatio: 1, dy: 60, ms: 100, extra: { fastSwipeDismiss: 'any' } });
+      expect(down.setOpen).toHaveBeenCalledWith(false);
+      down.unmount();
+      const up = flick({ snapPoints: [0, 0.25, 0.5, 1], startRatio: 0.25, dy: -60, ms: 100, extra: { fastSwipeDismiss: 'any' } });
+      expect(up.onSnapPointChange).toHaveBeenLastCalledWith(0.25, 1);
+    });
+
+    it('slow releases below dismissThreshold still dismiss', () => {
+      const { setOpen } = flick({ snapPoints: [0, 0.5, 1], startRatio: 0.5, dy: 250, ms: 1000 });
+      expect(setOpen).toHaveBeenCalledWith(false);
+    });
+
+    it('controlled activeSnapPoint receives the sequential target', () => {
+      const { onSnapPointChange, setOpen } = flick({
+        snapPoints: [0, 0.5, 1],
+        startRatio: 1,
+        dy: 60,
+        ms: 100,
+        extra: { activeSnapPoint: 1 }
+      });
+      expect(setOpen).not.toHaveBeenCalled();
+      expect(onSnapPointChange).toHaveBeenLastCalledWith(0.5, 1);
+    });
+  });
 });

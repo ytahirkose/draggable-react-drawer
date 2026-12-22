@@ -389,6 +389,9 @@ describe('Drawer Component', () => {
     // window.innerWidth defaults to 1024 in jsdom; 50% = 512px -> drag left 256px -> 768px (75% snap)
     fireEvent.mouseDown(handle, { button: 0, clientX: 512 });
     fireEvent.mouseMove(window, { clientX: 256 });
+    act(() => {
+      jest.advanceTimersByTime(150); // hold before release: a slow release snaps to the nearest point
+    });
     fireEvent.mouseUp(window);
     expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
 
@@ -510,6 +513,9 @@ describe('Drawer Component', () => {
       // Non-scrollable header drags up to 75% (400px -> 600px)
       fireEvent.mouseDown(screen.getByTestId('non-scroll-header'), { button: 0, clientY: 500 });
       fireEvent.mouseMove(window, { clientY: 300 });
+      act(() => {
+        jest.advanceTimersByTime(150); // hold before release: a slow release snaps to the nearest point
+      });
       fireEvent.mouseUp(window);
       expect(onSnapPointChange).toHaveBeenLastCalledWith(0.75, 3);
 
@@ -1088,6 +1094,7 @@ describe('Drawer Component', () => {
           verticalRatio={75}
           snapPoints={[0, 0.25, 0.5, 0.75, 1]}
           dismissThreshold={0.25}
+          fastSwipeDismiss="any" // 2.6 behaviour: a fast flick dismisses from any snap point
           onSnapPointChange={onSnapPointChange}
         >
           <div>Velocity Channel Test</div>
@@ -1416,6 +1423,9 @@ describe('Drawer Component', () => {
       expect(move2.defaultPrevented).toBe(true);
       expect(dialog).toHaveStyle('height: 600px');
 
+      act(() => {
+        jest.advanceTimersByTime(150); // hold before release: a slow release snaps to the nearest point
+      });
       dispatchTouch('touchend', null);
       expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
       expect(dialog).toHaveStyle('height: 600px');
@@ -1434,6 +1444,9 @@ describe('Drawer Component', () => {
       );
       fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [{ clientX: 0, clientY: 400 }] });
       dispatchTouch('touchmove', 380);
+      act(() => {
+        jest.advanceTimersByTime(150); // hold before release: a slow release snaps to the nearest point
+      });
       dispatchTouch('touchcancel', null);
       expect(onSnapPointChange).toHaveBeenCalledWith(0.5, 2);
       dispatchTouch('touchmove', 0);
@@ -1451,6 +1464,9 @@ describe('Drawer Component', () => {
       fireEvent.mouseDown(screen.getByTestId('drawer-handle'), { button: 0, clientY: 400 });
       fireEvent.mouseMove(window, { clientY: 200 });
       expect(dialog).toHaveStyle('height: 600px');
+      act(() => {
+        jest.advanceTimersByTime(150); // hold before release: a slow release snaps to the nearest point
+      });
       dispatchPointer('pointercancel', 200);
       expect(onSnapPointChange).toHaveBeenCalledWith(0.75, 3);
       fireEvent.mouseMove(window, { clientY: 0 });

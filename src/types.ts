@@ -2,6 +2,8 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 
 export type DrawerPosition = 'bottom' | 'top' | 'left' | 'right';
 export type DrawerModalMode = boolean | 'trap-focus';
+/** Behaviour of a fast flick toward the edge; see `DrawerProps.fastSwipeDismiss` */
+export type DrawerFastSwipeDismiss = 'lowest' | 'any';
 export type SnapPoint = number;
 
 export interface NestedDrawerContextValue {
@@ -100,6 +102,16 @@ export interface DrawerProps {
    * transcripts and other content where users select text. (default: false)
    */
   handleOnly?: boolean;
+  /**
+   * What a fast flick toward the edge does (default: `'lowest'`):
+   * - `'lowest'`: a flick moves to the next snap point beyond the release position in the
+   *   flick direction (up or down) and only dismisses when no non-zero snap point lies below.
+   *   Matches vaul / Base UI.
+   * - `'any'`: 2.6 behaviour: a flick toward the edge dismisses from any snap point (when `0`
+   *   is a snap point), and upward flicks settle on the nearest snap point.
+   * A slow release below `dismissThreshold` dismisses in both modes.
+   */
+  fastSwipeDismiss?: DrawerFastSwipeDismiss;
   /**
    * Skip the cosmetic inline styles (panel background, shadow, corner radius and focus
    * `outline: none`, backdrop colour, handle bar size/colour) so classes such as Tailwind
