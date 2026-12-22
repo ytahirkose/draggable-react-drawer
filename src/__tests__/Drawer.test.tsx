@@ -1296,6 +1296,11 @@ describe('Drawer Component', () => {
           <div>Controlled Snap Content</div>
         </Drawer>
       );
+      // Re-targeted before the first opening frame: that frame opens straight to the new
+      // target (2.7: it animates 0 -> target instead of jumping in the same commit)
+      act(() => {
+        jest.advanceTimersByTime(16);
+      });
       expect(screen.getByRole('dialog')).toHaveStyle('height: 200px');
 
       rerender(

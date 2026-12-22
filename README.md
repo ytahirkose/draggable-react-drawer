@@ -146,7 +146,7 @@ npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-rea
 | `snapPoints` | `readonly SnapPointInput[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions and/or `'148px'` / `'20rem'` strings (include `0` for swipe-to-dismiss; indices refer to your array). Numbers above `1` are clamped, not pixels |
 | `activeSnapPoint` | `SnapPointInput \| null` | — | Controlled snap point; drags report via `onSnapPointChange(fraction, index)` and settle to this value |
 | `defaultSnapPoint` | `SnapPointInput` | — | Uncontrolled initial snap point (overrides `verticalRatio`) |
-| `fastSwipeDismiss` | `'lowest' \| 'any'` | `'lowest'` | A fast flick moves one snap point and only dismisses from the lowest; slow releases never close a small peek by an upward drag; `'any'` = 2.6 rules |
+| `fastSwipeDismiss` | `'lowest' \| 'any'` | `'lowest'` | A fast flick moves one snap point and only dismisses from the lowest; a slow release below `dismissThreshold` must also travel down by a minimum that grows with a small lowest snap point (a `'148px'` peek: 74px on viewports ≥ 444px tall; exact rule in the guide); `'any'` = 2.6 rules |
 | `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal; `'trap-focus'`: focus trap only (no `aria-modal`, backdrop, or scroll lock by default); `false`: non-modal |
 | `shouldScaleBackground` | `boolean` | `false` | Scale/translate/round background wrapper (iOS-style, ref-counted restore) |
 | `backgroundScaleTarget` | `string` | `'[data-drawer-wrapper]'` | Selector for background scaling target |

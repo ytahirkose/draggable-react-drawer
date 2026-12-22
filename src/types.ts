@@ -124,10 +124,11 @@ export interface DrawerProps {
    * What a fast flick toward the edge does (default: `'lowest'`):
    * - `'lowest'`: a flick moves to the next snap point beyond the release position in the
    *   flick direction (up or down) and only dismisses when no non-zero snap point lies below.
-   *   A slow release dismisses only when the drag did not end above its start and the release
-   *   is below `dismissThreshold`, or below half the lowest non-zero snap point when that
-   *   point is smaller than `dismissThreshold` (a `'148px'` peek is not closed by a small or
-   *   upward drag). Similar to vaul / Base UI.
+   *   A slow release dismisses only when it ends at or below `dismissThreshold` (T) and the
+   *   drag moved the drawer down by at least D (viewport fractions; L = lowest non-zero snap
+   *   point): D = L/2 when L <= 4T/3, D = 2T - L when 4T/3 < L < 2T, no minimum when L >= 2T
+   *   (the 2.6 rule). A px peek P thus needs a P/2 drag on viewports at least 3P/(4T) tall.
+   *   Similar to vaul / Base UI.
    * - `'any'`: exactly the 2.6 rules: a release below `dismissThreshold` or a fast flick toward
    *   the edge dismisses (when `0` is a snap point); anything else settles on the nearest
    *   snap point.
@@ -176,8 +177,9 @@ export interface DrawerProps {
   backgroundScaleTarget?: string;
   /**
    * Fraction of viewport size below which a slow drag release dismisses the drawer
-   * (default: 0.25). With the default `fastSwipeDismiss="lowest"` it is lowered to half the
-   * lowest non-zero snap point when that point is smaller, and an upward drag never dismisses.
+   * (default: 0.25). With the default `fastSwipeDismiss="lowest"` the release must also have
+   * moved the drawer down by a minimum distance when the lowest non-zero snap point is below
+   * twice this value; see `fastSwipeDismiss`.
    * Only applies when `snapPoints` contains `0`; without a `0` snap point the drawer cannot
    * be dismissed by dragging (fast swipes and this threshold are ignored).
    */

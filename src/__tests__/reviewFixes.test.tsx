@@ -229,6 +229,97 @@ describe('v2.7 review fixes', () => {
     });
   });
 
+  describe('N1: slow-release dismissal is continuous in the peek size and viewport', () => {
+    /** Smallest slow downward drag (px, step 2) from the peek that closes the drawer */
+    function minClosingDrag(peek: SnapPointInput, viewport: number): number {
+      setViewport(viewport);
+      for (let distance = 2; distance <= 400; distance += 2) {
+        const setOpen = jest.fn();
+        const { unmount } = render(
+          <Drawer open setOpen={setOpen} aria-label="Peek" snapPoints={[0, peek, 1]} defaultSnapPoint={peek}>
+            <div>Content</div>
+          </Drawer>
+        );
+        flush();
+        dragHandle(400, 400 + distance, 500);
+        flush();
+        const closed = setOpen.mock.calls.some((call) => call[0] === false);
+        unmount();
+        if (closed) return distance;
+      }
+      return -1;
+    }
+
+    it("closes a '148px' peek after the same 74px drag on 568, 760, 844 and 900px viewports", () => {
+      expect([568, 760, 844, 900].map((vh) => minClosingDrag('148px', vh))).toEqual([74, 74, 74, 74]);
+    });
+
+    it('has no cliff when the peek crosses dismissThreshold (25% of 800px = 200px)', () => {
+      expect(minClosingDrag('196px', 800)).toBe(98);
+      expect(minClosingDrag('200px', 800)).toBe(100);
+      expect(minClosingDrag('204px', 800)).toBe(102);
+    });
+
+    it('keeps the 2.6 rule when the lowest non-zero snap point is at least twice dismissThreshold', () => {
+      const setOpen = jest.fn();
+      render(
+        <Drawer open setOpen={setOpen} aria-label="Big" snapPoints={[0, 0.5, 1]} verticalRatio={12}>
+          <div>Content</div>
+        </Drawer>
+      );
+      flush();
+      dragHandle(704, 690, 500); // free 96px start, slow 14px upward drag, still below 25%
+      expect(setOpen).toHaveBeenCalledWith(false);
+    });
+  });
+
+  it('N2: does not take focus back when the app moved focus while hiding the drawer', async () => {
+    const Activity = (React as unknown as { Activity?: React.ComponentType<{ mode: 'visible' | 'hidden'; children?: React.ReactNode }> }).Activity;
+    if (!Activity) return; // React 18
+    function FocusOnMount() {
+      const ref = React.useRef<HTMLInputElement>(null);
+      React.useEffect(() => ref.current?.focus(), []);
+      return <input data-testid="new-page" ref={ref} />;
+    }
+    function App({ page, open }: { page: 'a' | 'b'; open: boolean }) {
+      return (
+        <>
+          <button data-testid="opener">Open</button>
+          <Activity mode={page === 'a' ? 'visible' : 'hidden'}>
+            <Drawer open={open} setOpen={() => {}} aria-label="Route">
+              <input />
+            </Drawer>
+          </Activity>
+          {page === 'b' && <FocusOnMount />}
+        </>
+      );
+    }
+    const { rerender } = render(<App page="a" open={false} />);
+    screen.getByTestId('opener').focus();
+    rerender(<App page="a" open />);
+    flush();
+    await act(async () => {
+      rerender(<App page="b" open />);
+    });
+    flush();
+    expect(document.activeElement).toBe(screen.getByTestId('new-page'));
+  });
+
+  it('N3: opening with a new activeSnapPoint animates from 0 to the new target', () => {
+    const onOpenChangeComplete = jest.fn();
+    const props = { setOpen: () => {}, 'aria-label': 'Snap', snapPoints: [0, 0.5, 1], spring: false as const, onOpenChangeComplete, onSnapPointChange: () => {} };
+    const { rerender } = render(<Drawer open={false} activeSnapPoint={0.5} {...props} />);
+    rerender(<Drawer open activeSnapPoint={1} {...props} />);
+    // First committed at 0px (so the CSS transition runs), then the opening frame targets 800px
+    expect(screen.getByRole('dialog').style.height).toBe('0px');
+    flush(16);
+    expect(screen.getByRole('dialog').style.height).toBe('800px');
+    expect(onOpenChangeComplete).not.toHaveBeenCalled();
+    flush(600);
+    expect(onOpenChangeComplete).toHaveBeenCalledTimes(1);
+    expect(onOpenChangeComplete).toHaveBeenCalledWith(true);
+  });
+
   it('F4: rem snap points follow a root font-size change on a width-only resize', () => {
     const ref = React.createRef<DrawerRef>();
     const onSnapPointChange = jest.fn();
@@ -424,6 +515,20 @@ describe('v2.7 review fixes', () => {
       warn.mockRestore();
       expect(calls).toHaveLength(1);
       expect(String(calls[0][0])).toContain('"-10px", "1e2px", "50%", NaN');
+    });
+
+    it('N7: warns once in development about numbers outside 0..1 (pixels meant as strings)', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      render(
+        <Drawer open setOpen={() => {}} aria-label="Range" snapPoints={[0, 400, 1]} defaultSnapPoint={400}>
+          <div>Content</div>
+        </Drawer>
+      );
+      const calls = warn.mock.calls.filter((c) => String(c[0]).includes('lie outside 0..1'));
+      warn.mockRestore();
+      expect(calls).toHaveLength(1);
+      expect(String(calls[0][0])).toContain('number(s) 400 lie outside 0..1');
+      expect(String(calls[0][0])).toContain("'400px'");
     });
 
     it('does not warn for valid snap points', () => {

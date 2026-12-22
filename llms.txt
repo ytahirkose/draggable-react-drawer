@@ -26,7 +26,7 @@ npm install draggable-react-drawer
 - Do: `<Drawer open={open} onOpenChange={setOpen} aria-label="…">…</Drawer>` (or `setOpen={setOpen}`). `open` is required; there is no `defaultOpen`.
 - Don't: `isOpen`, `onClose`, `onDismiss`, `direction`, `side`, `<Drawer.Root>` / `<Drawer.Content>` / `<Drawer.Title>`. Use `open`, `onOpenChange`, `position`, and a single `<Drawer>`.
 - Do: `snapPoints={[0, '148px', 0.5, 1]}` — numbers are viewport fractions `0`–`1`, strings are `px` / `rem`.
-- Don't: `snapPoints={[148, 400]}` expecting pixels — numbers above `1` are clamped to `1` (full height). Write `'148px'`.
+- Don't: `snapPoints={[148, 400]}` expecting pixels — numbers above `1` are clamped to `1` (full height; a development warning says so). Write `'148px'`.
 - Do: include `0` in `snapPoints` for swipe-to-dismiss; leave it out (or pass `dismissible={false}`) for a persistent sheet.
 - Do: `onSnapPointChange={(fraction, index) => setSnap(snapPoints[index])}` when the snap points contain `px` / `rem` strings (the first argument is the resolved fraction).
 - Do: pass `unstyled` when styling with Tailwind classes; without it the built-in inline background, radius, shadow and backdrop colour win over classes.
@@ -43,7 +43,7 @@ npm install draggable-react-drawer
 - `snapPoints?: readonly SnapPointInput[]` (default: `[0, 0.25, 0.5, 0.75, 1]`) — fractions and/or `'<n>px'` / `'<n>rem'` strings in any order; `px` / `rem` are clamped to the viewport and keep their size when it resizes; indices always match the caller's array
 - `activeSnapPoint?: SnapPointInput | null` — controlled snap point
 - `defaultSnapPoint?: SnapPointInput` — uncontrolled initial snap point (overrides `verticalRatio`)
-- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves to the next snap point in the flick direction and only dismisses from the lowest one; a slow release dismisses only when the drag did not end above where it started and the release is below `dismissThreshold`, or below half the lowest non-zero snap point when that point is smaller than `dismissThreshold` (so a `'148px'` peek is not closed by a small or upward drag); `'any'` = the 2.6 rules exactly (below `dismissThreshold` or a fast downward flick dismisses from any snap point)
+- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves to the next snap point in the flick direction and only dismisses from the lowest one; a slow release dismisses only when it ends at or below `dismissThreshold` (T) and the drag moved the drawer down by at least D (viewport fractions; L = lowest non-zero snap point): D = L/2 when L ≤ 4T/3, D = 2T − L when 4T/3 < L < 2T, no minimum when L ≥ 2T (the 2.6 rule); a px peek P therefore needs a slow downward drag of P/2 on every viewport at least 3P/(4T) tall (444px for `'148px'` with T = 0.25), and an upward drag never closes it while L < 2T; `'any'` = the 2.6 rules exactly (below `dismissThreshold` or a fast downward flick dismisses from any snap point)
 - `modal?: boolean | 'trap-focus'` (default: `true`)
   - `true`: `aria-modal="true"`, focus capture/restoration, `Tab` trap, defaults `backdrop` & `lockScroll` to `true`
   - `'trap-focus'`: focus capture/restoration & `Tab` trap without `aria-modal` or default `backdrop` / `lockScroll`
@@ -56,7 +56,7 @@ npm install draggable-react-drawer
 - `dragHandle?: boolean` / `showHandle?: boolean` (default: `true`)
 - `backdrop?: boolean` (defaults to `modal === true`)
 - `lockScroll?: boolean` (defaults to `modal === true`)
-- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses (with `fastSwipeDismiss="lowest"`: lowered to half the lowest non-zero snap point when that is smaller; upward drags never dismiss); only applies when `0` is in `snapPoints`
+- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses (with `fastSwipeDismiss="lowest"` the drag must also have moved the drawer down by a minimum distance when the lowest non-zero snap point is below twice this value; see `fastSwipeDismiss`); only applies when `0` is in `snapPoints`
 - `onBackdropClick?: () => void` — replaces the default close-on-backdrop-click
 - `closeOnBackdropClick?: boolean` (default: `true`)
 - `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only; ignored during IME composition

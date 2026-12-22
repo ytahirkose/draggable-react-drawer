@@ -914,6 +914,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       findSnapIndex(getSnapEntries(), activeSnapRawRef.current, initialRatio)
     );
     // Dev-only: name snap point values the runtime ignores (e.g. '-10px', '1e2px', '50%', NaN)
+    // or clamps (numbers outside 0..1, usually pixels meant as '400px')
     const warnedSnapKeyRef = useRef<string | null>(null);
     useEffect(() => {
       if (!isDevEnvironment()) {
@@ -923,16 +924,26 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       if (activeSnapPoint !== null && activeSnapPoint !== undefined) values.push(activeSnapPoint);
       if (defaultSnapPoint !== undefined) values.push(defaultSnapPoint);
       const invalid = values.filter((v) => !isValidSnapValue(v));
+      const outOfRange = values.filter((v) => typeof v === 'number' && Number.isFinite(v) && (v < 0 || v > 1));
       const key = `${snapKey}#${String(activeSnapPoint)}#${String(defaultSnapPoint)}`;
-      if (invalid.length === 0 || warnedSnapKeyRef.current === key) {
+      if ((invalid.length === 0 && outOfRange.length === 0) || warnedSnapKeyRef.current === key) {
         return;
       }
       warnedSnapKeyRef.current = key;
-      console.warn(
-        `[draggable-react-drawer] Ignoring invalid snap point value(s): ${invalid
-          .map((v) => (typeof v === 'string' ? JSON.stringify(v) : String(v)))
-          .join(', ')}. Use fractions (0 to 1) or '<n>px' / '<n>rem' strings with a plain non-negative number.`
-      );
+      const format = (list: unknown[]) =>
+        Array.from(new Set(list)).map((v) => (typeof v === 'string' ? JSON.stringify(v) : String(v))).join(', ');
+      if (invalid.length > 0) {
+        console.warn(
+          `[draggable-react-drawer] Ignoring invalid snap point value(s): ${format(invalid)}. ` +
+            "Use fractions (0 to 1) or '<n>px' / '<n>rem' strings with a plain non-negative number."
+        );
+      }
+      if (outOfRange.length > 0) {
+        console.warn(
+          `[draggable-react-drawer] Snap point number(s) ${format(outOfRange)} lie outside 0..1 and are ` +
+            "clamped (numbers are viewport fractions). For a fixed size use a string such as '400px'."
+        );
+      }
     }, [snapKey, activeSnapPoint, defaultSnapPoint]);
 
     // Keep `data-snap-index` / `activeSnapIndex` in sync when `snapPoints` change while open
@@ -1400,29 +1411,22 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (springRafRef.current === null && currentSizeRef.current === target) {
           return;
         }
-        // Opened and re-targeted in the same commit: this effect takes over the opening
-        // animation (still unstarted), so `onOpenChangeComplete(true)` waits for it to settle.
-        const takesOverOpen = openRafRef.current !== null;
-        if (takesOverOpen) {
-          cancelOpenRaf();
-        } else {
-          // A controlled snap change takes over any opening animation still in flight
-          flushOpenComplete();
+        if (openRafRef.current !== null) {
+          // Opened and re-targeted in the same commit: the pending opening frame reads
+          // `activeRatioRef` when it fires, so it animates 0 -> new target and reports
+          // `onOpenChangeComplete(true)` when that settles.
+          return;
         }
+        // A controlled snap change takes over any opening animation still in flight
+        flushOpenComplete();
         if (canAnimateWithSpring()) {
-          startSpringAnimation(target, velocity, takesOverOpen ? flushOpenComplete : undefined);
+          startSpringAnimation(target, velocity);
         } else {
-          if (takesOverOpen && openCompletePendingRef.current) {
-            clearOpenCompleteTimer();
-            openCompleteTimerRef.current = setTimeout(flushOpenComplete, effectiveDurationRef.current);
-          }
           updateSize(target);
         }
       }
     }, [
       flushOpenComplete,
-      cancelOpenRaf,
-      clearOpenCompleteTimer,
       activeSnapPoint,
       snapSettleRequest,
       open,
@@ -1595,7 +1599,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ? queueMicrotask
             : (fn: () => void) => void Promise.resolve().then(fn);
         later(() => {
-          if (!restoreEffectAliveRef.current) {
+          // Skip when app code already moved focus elsewhere in the same commit (e.g. the
+          // newly shown route focused an input); main restored synchronously, before that.
+          const active = typeof document !== 'undefined' ? document.activeElement : null;
+          const focusMovedElsewhere =
+            active !== null && active !== document.body && !focusedPanel.contains(active);
+          if (!restoreEffectAliveRef.current && !focusMovedElsewhere) {
             restore();
           }
         });
@@ -1784,14 +1793,20 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       } else if (isFlickDown) {
         shouldDismiss = hasZeroSnap && flickTarget === null;
       } else {
-        // Slow release: only a downward drag can dismiss, and a small peek (lowest non-zero snap
-        // point below `dismissThreshold`, e.g. '148px') needs the release below half its size.
-        const lowestNonZero = nonZeroSnaps.length > 0 ? nonZeroSnaps[0] : 0;
-        const slowThreshold =
-          lowestNonZero > 0 && lowestNonZero < effectiveDismissThreshold
-            ? lowestNonZero / 2
-            : effectiveDismissThreshold;
-        shouldDismiss = hasZeroSnap && finalSize <= state.startSize && ratio <= slowThreshold;
+        // Slow release (fractions of the viewport; T = dismissThreshold, L = lowest non-zero
+        // snap point): dismiss when the release is at or below T and the drag moved the drawer
+        // down by at least D, where D = L/2 for L <= 4T/3, D = 2T - L for 4T/3 < L < 2T, and
+        // there is no minimum for L >= 2T (exactly the 2.6 rule). D is continuous in L, so a
+        // px peek P needs a P/2 drag on every viewport where P <= 4T/3 of it.
+        const lowest = nonZeroSnaps.length > 0 ? nonZeroSnaps[0] : 0;
+        const twoT = 2 * effectiveDismissThreshold;
+        const minTravel =
+          lowest > 0 && lowest < twoT ? Math.min(lowest / 2, twoT - lowest) : null;
+        const travel = viewport > 0 ? (state.startSize - finalSize) / viewport : 0;
+        shouldDismiss =
+          hasZeroSnap &&
+          ratio <= effectiveDismissThreshold &&
+          (minTravel === null || travel >= minTravel - SNAP_EPSILON);
       }
       if (shouldDismiss) {
         const zeroEntry = entryOf(0);
