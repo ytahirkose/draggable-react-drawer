@@ -726,6 +726,18 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const [activeSnapIndex, setActiveSnapIndex] = useState<number | null>(() =>
       findSnapIndexForValue(buildSnapEntries(snapPointsRef.current), initialRatio)
     );
+    // Keep `data-snap-index` / `activeSnapIndex` in sync when `snapPoints` change while open
+    // (the drawer keeps its size; only the index mapping is recomputed).
+    const prevSnapEntriesRef = useRef(snapEntries);
+    useEffect(() => {
+      if (prevSnapEntriesRef.current === snapEntries) {
+        return;
+      }
+      prevSnapEntriesRef.current = snapEntries;
+      if (openRef.current) {
+        setActiveSnapIndex(findSnapIndexForValue(snapEntries, activeRatioRef.current));
+      }
+    }, [snapEntries]);
     const originalIndexOf = useCallback(
       (value: number): number => {
         const entry = snapEntries.find((e) => e.value === value);
@@ -807,6 +819,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       openRafRef.current = null;
     }, []);
 
+    // Last size passed to `onHeightChange`, so unchanged sizes (resize events without a
+    // viewport change, drags clamped at the maximum snap) are not reported again.
+    const lastReportedSizeRef = useRef<number | null>(null);
     const updateSize = useCallback((nextSize: number) => {
       if (!Number.isFinite(nextSize)) {
         return;
@@ -814,7 +829,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const clamped = Math.max(0, Math.round(nextSize));
       currentSizeRef.current = clamped;
       setCurrentSize(clamped);
-      onHeightChangeRef.current?.(clamped);
+      if (lastReportedSizeRef.current !== clamped) {
+        lastReportedSizeRef.current = clamped;
+        onHeightChangeRef.current?.(clamped);
+      }
     }, []);
 
     const stopSpringAnimation = useCallback(() => {

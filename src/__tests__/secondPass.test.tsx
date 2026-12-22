@@ -1,6 +1,7 @@
 import React, { StrictMode } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import Drawer from '../Drawer';
+import type { DrawerRef } from '../types';
 
 function flush(ms = 50) {
   act(() => {
@@ -167,6 +168,70 @@ describe('v2.7 regression tests', () => {
       expect(document.activeElement).toBe(screen.getByTestId('auto'));
       unmount();
       expect(document.activeElement).toBe(opener);
+    });
+  });
+
+  describe('snap index and size callbacks', () => {
+    it('recomputes data-snap-index when snapPoints change while open', () => {
+      const ref = React.createRef<DrawerRef>();
+      const { rerender } = render(
+        <Drawer ref={ref} open setOpen={() => {}} aria-label="S" snapPoints={[0, 0.5, 1]} defaultSnapPoint={0.5}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      expect(ref.current?.element).toHaveAttribute('data-snap-index', '1');
+
+      // 0.5 is no longer a snap point: the index must not keep pointing at 0.3
+      rerender(
+        <Drawer ref={ref} open setOpen={() => {}} aria-label="S" snapPoints={[0, 0.3, 1]} defaultSnapPoint={0.5}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      expect(ref.current?.element).not.toHaveAttribute('data-snap-index');
+
+      // Reordered array that still contains 0.5: index follows the new position
+      rerender(
+        <Drawer ref={ref} open setOpen={() => {}} aria-label="S" snapPoints={[1, 0.5, 0]} defaultSnapPoint={0.5}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      expect(ref.current?.element).toHaveAttribute('data-snap-index', '1');
+      rerender(
+        <Drawer ref={ref} open setOpen={() => {}} aria-label="S" snapPoints={[0.5, 0, 1]} defaultSnapPoint={0.5}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      expect(ref.current?.element).toHaveAttribute('data-snap-index', '0');
+    });
+
+    it('reports onHeightChange once on open and never for unchanged sizes', () => {
+      const onHeightChange = jest.fn();
+      render(
+        <Drawer open setOpen={() => {}} aria-label="H" onHeightChange={onHeightChange}>
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      expect(onHeightChange.mock.calls).toEqual([[800]]);
+      onHeightChange.mockClear();
+
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(onHeightChange).not.toHaveBeenCalled();
+
+      // Dragging further up at the maximum snap cannot grow the panel
+      const handle = screen.getByTestId('drawer-handle');
+      fireEvent.mouseDown(handle, { button: 0, clientY: 300 });
+      fireEvent.mouseMove(window, { clientY: 200 });
+      fireEvent.mouseUp(window);
+      flush(400);
+      expect(onHeightChange).not.toHaveBeenCalled();
     });
   });
 });
