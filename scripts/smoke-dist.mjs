@@ -36,7 +36,19 @@ for (const file of ['dist/index.js', 'dist/index.cjs']) {
 }
 
 const dts = readFileSync(new URL('../dist/index.d.ts', import.meta.url), 'utf8');
-for (const name of ['DrawerProps', 'DrawerRef', 'DrawerDragEndInfo', 'onOpenChange', 'dismissible', 'handleOnly']) {
+for (const name of [
+  'DrawerProps',
+  'DrawerRef',
+  'DrawerDragEndInfo',
+  'DrawerFastSwipeDismiss',
+  'SnapPointValue',
+  'onOpenChange',
+  'onOpenChangeComplete',
+  'dismissible',
+  'handleOnly',
+  'fastSwipeDismiss',
+  'unstyled'
+]) {
   check(dts.includes(name), `dist/index.d.ts: missing ${name}`);
 }
 

@@ -18,6 +18,7 @@ import type {
   DrawerProps,
   DrawerRef,
   NestedDrawerContextValue,
+  SnapPointValue,
   SpringConfig
 } from './types';
 
@@ -45,10 +46,12 @@ type MoveChannel = 'pointer' | 'mouse' | 'touch';
 type GestureSource = 'mouse' | 'touch';
 
 interface SnapEntry {
-  /** Normalized (clamped 0..1) snap value */
+  /** Normalized (clamped 0..1) snap value, resolved against the current viewport */
   value: number;
   /** Index into the user's original `snapPoints` array (or DEFAULT_SNAP_POINTS) */
   index: number;
+  /** The value as the caller wrote it (`0.5`, `'148px'`, `'20rem'`) */
+  raw: SnapPointValue;
 }
 
 interface DragGestureState {
@@ -107,16 +110,94 @@ function isTopmostModalDrawer(id: number): boolean {
   return winner !== null && winner.id === id;
 }
 
-function buildSnapEntries(snapPoints: readonly number[] | undefined): SnapEntry[] {
+// Anchored, backtracking-free pattern for `'148px'` / `'.5rem'` style snap points
+const UNIT_SNAP_PATTERN = /^(\d+(?:\.\d+)?|\.\d+)(px|rem)$/;
+const DEFAULT_ROOT_FONT_SIZE = 16;
+
+function parseUnitSnap(value: unknown): { amount: number; unit: 'px' | 'rem' } | null {
+  if (typeof value !== 'string' || value.length > 32) {
+    return null;
+  }
+  const match = UNIT_SNAP_PATTERN.exec(value);
+  if (!match) {
+    return null;
+  }
+  const amount = Number(match[1]);
+  return Number.isFinite(amount) ? { amount, unit: match[2] as 'px' | 'rem' } : null;
+}
+
+/** `true` for a finite number or a valid `'<n>px'` / `'<n>rem'` string */
+function isValidSnapValue(value: unknown): value is SnapPointValue {
+  return (typeof value === 'number' && Number.isFinite(value)) || parseUnitSnap(value) !== null;
+}
+
+function hasUnitSnapValue(values: readonly unknown[] | undefined): boolean {
+  return Array.isArray(values) && values.some((v) => typeof v === 'string');
+}
+
+function getRootFontSize(): number {
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    !document.documentElement ||
+    typeof window.getComputedStyle !== 'function'
+  ) {
+    return DEFAULT_ROOT_FONT_SIZE;
+  }
+  const size = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(size) && size > 0 ? size : DEFAULT_ROOT_FONT_SIZE;
+}
+
+/**
+ * Resolves a snap point to a viewport fraction clamped to 0..1. Numbers are fractions;
+ * `'<n>px'` and `'<n>rem'` strings are divided by the viewport size (so they clamp to the
+ * viewport). Returns `null` for invalid values. `getRem` is only called for `rem` values.
+ */
+function resolveSnapFraction(
+  value: unknown,
+  viewport: number,
+  getRem: () => number
+): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null;
+  }
+  const unit = parseUnitSnap(value);
+  if (!unit) {
+    return null;
+  }
+  const px = unit.unit === 'rem' ? unit.amount * getRem() : unit.amount;
+  const size = viewport > 0 ? viewport : DEFAULT_SSR_VIEWPORT;
+  return Math.min(1, Math.max(0, px / size));
+}
+
+/** Memoizes `getRootFontSize()` for one resolution pass (avoids repeated style reads). */
+function createRemGetter(): () => number {
+  let cached: number | null = null;
+  return () => {
+    if (cached === null) {
+      cached = getRootFontSize();
+    }
+    return cached;
+  };
+}
+
+function buildSnapEntries(
+  snapPoints: readonly unknown[] | undefined,
+  viewport: number,
+  getRem: () => number
+): SnapEntry[] {
   const source = Array.isArray(snapPoints) ? snapPoints : DEFAULT_SNAP_POINTS;
   const entries: SnapEntry[] = [];
   source.forEach((p, index) => {
-    if (typeof p === 'number' && Number.isFinite(p)) {
-      entries.push({ value: Math.min(1, Math.max(0, p)), index });
+    const value = resolveSnapFraction(p, viewport, getRem);
+    if (value !== null) {
+      entries.push({ value, index, raw: p as SnapPointValue });
     }
   });
   const effective =
-    entries.length > 0 ? entries : DEFAULT_SNAP_POINTS.map((value, index) => ({ value, index }));
+    entries.length > 0
+      ? entries
+      : DEFAULT_SNAP_POINTS.map((value, index) => ({ value, index, raw: value }));
   // Stable sort by value, ties resolved by original index
   return effective.slice().sort((a, b) => a.value - b.value || a.index - b.index);
 }
@@ -210,16 +291,30 @@ function clampFraction(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-function resolveTargetRatio(
-  activeSnapPoint: number | null | undefined,
-  defaultSnapPoint: number | undefined,
-  verticalRatio: number
-): number {
-  if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
-    return clampFraction(activeSnapPoint);
+/** The snap value that decides the open size: controlled, then default, else `null`. */
+function pickTargetSnapValue(
+  activeSnapPoint: SnapPointValue | null | undefined,
+  defaultSnapPoint: SnapPointValue | undefined
+): SnapPointValue | null {
+  if (isValidSnapValue(activeSnapPoint)) {
+    return activeSnapPoint;
   }
-  if (typeof defaultSnapPoint === 'number' && Number.isFinite(defaultSnapPoint)) {
-    return clampFraction(defaultSnapPoint);
+  if (isValidSnapValue(defaultSnapPoint)) {
+    return defaultSnapPoint;
+  }
+  return null;
+}
+
+function resolveTargetRatio(
+  activeSnapPoint: SnapPointValue | null | undefined,
+  defaultSnapPoint: SnapPointValue | undefined,
+  verticalRatio: number,
+  viewport: number,
+  getRem: () => number
+): number {
+  const target = pickTargetSnapValue(activeSnapPoint, defaultSnapPoint);
+  if (target !== null) {
+    return resolveSnapFraction(target, viewport, getRem) ?? clampRatio(verticalRatio);
   }
   return clampRatio(verticalRatio);
 }
@@ -431,6 +526,29 @@ function canDragWithScrollableAncestors(
   return rawDelta < 0 && ancestors.every((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1);
 }
 
+/**
+ * Index of the snap entry written as `raw` (exact match, so `'148px'` and a fraction that
+ * happens to resolve to the same size stay distinct), else the entry closest to `value`.
+ */
+function findSnapIndex(
+  entries: readonly SnapEntry[],
+  raw: SnapPointValue | null,
+  value: number
+): number | null {
+  if (raw !== null) {
+    let rawMatch: SnapEntry | null = null;
+    for (const entry of entries) {
+      if (entry.raw === raw && (!rawMatch || entry.index < rawMatch.index)) {
+        rawMatch = entry;
+      }
+    }
+    if (rawMatch) {
+      return rawMatch.index;
+    }
+  }
+  return findSnapIndexForValue(entries, value);
+}
+
 function findSnapIndexForValue(entries: readonly SnapEntry[], value: number): number | null {
   if (!Number.isFinite(value)) {
     return null;
@@ -640,12 +758,27 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     activeSnapPointRef.current = activeSnapPoint;
     defaultSnapPointRef.current = defaultSnapPoint;
 
-    const initialRatio = resolveTargetRatio(activeSnapPoint, defaultSnapPoint, verticalRatio);
+    // Resolved once (lazily) so `rem` snap points do not read computed styles on every render
+    const initialRatioRef = useRef<number | null>(null);
+    if (initialRatioRef.current === null) {
+      initialRatioRef.current = resolveTargetRatio(
+        activeSnapPoint,
+        defaultSnapPoint,
+        verticalRatio,
+        getViewportSize(position),
+        createRemGetter()
+      );
+    }
+    const initialRatio = initialRatioRef.current;
     const activeRatioRef = useRef<number>(initialRatio);
-    const prevActiveSnapRef = useRef<number | null | undefined>(activeSnapPoint);
-    // Controlled mode: a finite numeric `activeSnapPoint` owns the resting snap point.
-    const isSnapControlled =
-      typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint);
+    // The snap value (as written by the caller) the drawer rests on, or `null` for a free size
+    // (`verticalRatio`, `setHeight`). `px` / `rem` values are re-resolved when the viewport changes.
+    const activeSnapRawRef = useRef<SnapPointValue | null>(
+      pickTargetSnapValue(activeSnapPoint, defaultSnapPoint)
+    );
+    const prevActiveSnapRef = useRef<SnapPointValue | null | undefined>(activeSnapPoint);
+    // Controlled mode: a valid `activeSnapPoint` (number or px/rem string) owns the resting snap point.
+    const isSnapControlled = isValidSnapValue(activeSnapPoint);
     const isSnapControlledRef = useRef(isSnapControlled);
     isSnapControlledRef.current = isSnapControlled;
     // Bumped after a drag release / snapTo in controlled mode so the drawer settles
@@ -730,32 +863,52 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const snapPointsRef = useRef(snapPoints);
     snapPointsRef.current = snapPoints;
     // Intentionally keyed by value (snapKey) rather than array identity
-    const snapEntries = useMemo(() => buildSnapEntries(snapPointsRef.current), [snapKey]);
-    const snapEntriesRef = useRef(snapEntries);
-    snapEntriesRef.current = snapEntries;
-    const normalizedSnaps = useMemo(() => snapEntries.map((e) => e.value), [snapEntries]);
+    const snapHasUnits = useMemo(() => hasUnitSnapValue(snapPointsRef.current), [snapKey]);
+    // Fraction-only arrays do not depend on the viewport, so they are resolved once
+    const staticSnapEntries = useMemo(
+      () => buildSnapEntries(snapPointsRef.current, DEFAULT_SSR_VIEWPORT, () => DEFAULT_ROOT_FONT_SIZE),
+      [snapKey]
+    );
+    const snapCacheRef = useRef<{ key: string; viewport: number; entries: SnapEntry[] } | null>(null);
+    /**
+     * Snap entries resolved for `viewport` (default: the current viewport). Arrays with px / rem
+     * values are cached per viewport size, so drag frames never re-read computed styles.
+     */
+    const getSnapEntries = useCallback(
+      (viewport?: number): SnapEntry[] => {
+        if (!snapHasUnits) {
+          return staticSnapEntries;
+        }
+        const size = viewport ?? getViewportSize(position);
+        const cache = snapCacheRef.current;
+        if (cache && cache.key === snapKey && cache.viewport === size) {
+          return cache.entries;
+        }
+        const entries = buildSnapEntries(snapPointsRef.current, size, createRemGetter());
+        snapCacheRef.current = { key: snapKey, viewport: size, entries };
+        return entries;
+      },
+      [snapHasUnits, staticSnapEntries, snapKey, position]
+    );
+    const getSnapEntriesRef = useRef(getSnapEntries);
+    getSnapEntriesRef.current = getSnapEntries;
     const [activeSnapIndex, setActiveSnapIndex] = useState<number | null>(() =>
-      findSnapIndexForValue(buildSnapEntries(snapPointsRef.current), initialRatio)
+      findSnapIndex(getSnapEntries(), activeSnapRawRef.current, initialRatio)
     );
     // Keep `data-snap-index` / `activeSnapIndex` in sync when `snapPoints` change while open
     // (the drawer keeps its size; only the index mapping is recomputed).
-    const prevSnapEntriesRef = useRef(snapEntries);
+    const prevSnapKeyRef = useRef(snapKey);
     useEffect(() => {
-      if (prevSnapEntriesRef.current === snapEntries) {
+      if (prevSnapKeyRef.current === snapKey) {
         return;
       }
-      prevSnapEntriesRef.current = snapEntries;
+      prevSnapKeyRef.current = snapKey;
       if (openRef.current) {
-        setActiveSnapIndex(findSnapIndexForValue(snapEntries, activeRatioRef.current));
+        setActiveSnapIndex(
+          findSnapIndex(getSnapEntries(), activeSnapRawRef.current, activeRatioRef.current)
+        );
       }
-    }, [snapEntries]);
-    const originalIndexOf = useCallback(
-      (value: number): number => {
-        const entry = snapEntries.find((e) => e.value === value);
-        return entry ? entry.index : -1;
-      },
-      [snapEntries]
-    );
+    }, [snapKey, getSnapEntries]);
 
     const reportChildOpenDepth = useCallback((childId: number, subtreeDepth: number) => {
       const map = childOpenDepthsRef.current;
@@ -989,7 +1142,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const snapTo = useCallback(
       (index: number) => {
         // `index` refers to the user's original `snapPoints` array (not the sorted copy)
-        const entry = snapEntries.find((e) => e.index === index);
+        const viewport = getViewportSize(position);
+        const entry = getSnapEntries(viewport).find((e) => e.index === index);
         if (!entry) {
           return;
         }
@@ -1004,8 +1158,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
         activeRatioRef.current = snap;
+        activeSnapRawRef.current = entry.raw;
         setActiveSnapIndex(index);
-        const viewport = getViewportSize(position);
         const target = Math.round(viewport * snap);
         if (canAnimateWithSpring()) {
           startSpringAnimation(target, 0);
@@ -1018,7 +1172,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
       },
       [
-        snapEntries,
+        getSnapEntries,
         position,
         cancelOpenRaf,
         flushOpenComplete,
@@ -1045,7 +1199,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           if (viewport > 0) {
             const nextRatio = clampFraction(size / viewport);
             activeRatioRef.current = nextRatio;
-            setActiveSnapIndex(findSnapIndexForValue(snapEntries, nextRatio));
+            activeSnapRawRef.current = null;
+            setActiveSnapIndex(findSnapIndexForValue(getSnapEntries(viewport), nextRatio));
           }
           updateSize(size);
         },
@@ -1058,7 +1213,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       [
         open,
         position,
-        snapEntries,
+        getSnapEntries,
         cancelOpenRaf,
         flushOpenComplete,
         stopSpringAnimation,
@@ -1095,14 +1250,21 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         } else {
           springOnCompleteRef.current = null;
         }
+        const openViewport = getViewportSize(position);
+        const targetRaw = pickTargetSnapValue(activeSnapPointRef.current, defaultSnapPointRef.current);
         const targetRatio = resolveTargetRatio(
           activeSnapPointRef.current,
           defaultSnapPointRef.current,
-          verticalRatio
+          verticalRatio,
+          openViewport,
+          createRemGetter()
         );
         activeRatioRef.current = targetRatio;
-        setActiveSnapIndex(findSnapIndexForValue(snapEntriesRef.current, targetRatio));
-        const target = Math.round(getViewportSize(position) * targetRatio);
+        activeSnapRawRef.current = targetRaw;
+        setActiveSnapIndex(
+          findSnapIndex(getSnapEntriesRef.current(openViewport), targetRaw, targetRatio)
+        );
+        const target = Math.round(openViewport * targetRatio);
         const applyOpenTarget = () => {
           openRafRef.current = null;
           if (!openRef.current) {
@@ -1132,7 +1294,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         openCycleActiveRef.current = false;
         openCompletePendingRef.current = false;
         clearOpenCompleteTimer();
-        setActiveSnapIndex(findSnapIndexForValue(snapEntriesRef.current, 0));
+        setActiveSnapIndex(findSnapIndexForValue(getSnapEntriesRef.current(), 0));
         if (canAnimateWithSpring()) {
           if (springRafRef.current !== null && springTargetRef.current === 0) {
             springOnCompleteRef.current = finalizeClose;
@@ -1184,11 +1346,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         // Never yank the panel mid-drag; the release will request a settle.
         return;
       }
-      if (typeof activeSnapPoint === 'number' && Number.isFinite(activeSnapPoint)) {
-        const ratio = clampFraction(activeSnapPoint);
+      if (isValidSnapValue(activeSnapPoint)) {
+        const viewport = getViewportSize(position);
+        const ratio = resolveSnapFraction(activeSnapPoint, viewport, createRemGetter()) ?? 1;
         activeRatioRef.current = ratio;
-        setActiveSnapIndex(findSnapIndexForValue(snapEntries, ratio));
-        const target = Math.round(getViewportSize(position) * ratio);
+        activeSnapRawRef.current = activeSnapPoint;
+        setActiveSnapIndex(findSnapIndex(getSnapEntries(viewport), activeSnapPoint, ratio));
+        const target = Math.round(viewport * ratio);
         if (springTargetRef.current === target) {
           return;
         }
@@ -1209,7 +1373,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       snapSettleRequest,
       open,
       position,
-      snapEntries,
+      getSnapEntries,
       canAnimateWithSpring,
       startSpringAnimation,
       updateSize
@@ -1418,21 +1582,43 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       return () => document.removeEventListener('keydown', handleKeyDown);
     }, [open, closeOnEscape, shouldTrapFocus, drawerId]);
 
-    // Viewport / virtual keyboard awareness (preserves active snap ratio)
+    // Viewport / virtual keyboard awareness: keeps the active snap ratio, or the active px / rem
+    // size (clamped to the new viewport). Resize bursts are batched into one update per frame.
     useEffect(() => {
       if (!keyboardAware || !open || typeof window === 'undefined') {
         return;
       }
 
+      let frame: number | null = null;
+      const applyResize = () => {
+        frame = null;
+        if (dragStateRef.current.phase === 'dragging') {
+          return;
+        }
+        const viewport = getViewportSize(position);
+        const raw = activeSnapRawRef.current;
+        if (typeof raw === 'string') {
+          const ratio = resolveSnapFraction(raw, viewport, createRemGetter());
+          if (ratio !== null) {
+            activeRatioRef.current = ratio;
+          }
+        }
+        updateSize(Math.round(viewport * activeRatioRef.current));
+      };
       const handleResize = () => {
-        if (dragStateRef.current.phase !== 'dragging') {
-          updateSize(Math.round(getViewportSize(position) * activeRatioRef.current));
+        if (typeof requestAnimationFrame !== 'function') {
+          applyResize();
+        } else if (frame === null) {
+          frame = requestAnimationFrame(applyResize);
         }
       };
 
       window.addEventListener('resize', handleResize);
       window.visualViewport?.addEventListener('resize', handleResize);
       return () => {
+        if (frame !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(frame);
+        }
         window.removeEventListener('resize', handleResize);
         window.visualViewport?.removeEventListener('resize', handleResize);
       };
@@ -1472,6 +1658,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         onDragEndRef.current?.(info);
       };
 
+      const entries = getSnapEntries(viewport);
+      const normalizedSnaps = entries.map((e) => e.value);
+      // First (lowest original index among equal values) entry for a resolved fraction
+      const entryOf = (value: number): SnapEntry | undefined => entries.find((e) => e.value === value);
+
       // Swipe-to-dismiss (and dismissThreshold) only apply when 0 is one of the snap points
       const hasZeroSnap = normalizedSnaps[0] === 0 && dismissibleRef.current;
       const nonZeroSnaps = normalizedSnaps.filter((s) => s > 0);
@@ -1505,7 +1696,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         !isFlickUp &&
         (ratio <= effectiveDismissThreshold || (isFlickDown && flickTarget === null));
       if (shouldDismiss) {
-        const zeroIdx = originalIndexOf(0);
+        const zeroEntry = entryOf(0);
+        const zeroIdx = zeroEntry ? zeroEntry.index : -1;
+        const zeroRaw: SnapPointValue = zeroEntry ? zeroEntry.raw : 0;
         emitDragEnd({
           size: finalSize,
           velocity: releaseVelocityPxPerSec,
@@ -1514,6 +1707,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           dismissed: true
         });
         activeRatioRef.current = 0;
+        activeSnapRawRef.current = zeroRaw;
         setActiveSnapIndex(zeroIdx >= 0 ? zeroIdx : null);
         onSnapPointChangeRef.current?.(0, zeroIdx);
         if (canAnimateWithSpring()) {
@@ -1543,7 +1737,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
       }
 
-      const idx = originalIndexOf(closest);
+      const closestEntry = entryOf(closest);
+      const idx = closestEntry ? closestEntry.index : -1;
+      const closestRaw: SnapPointValue = closestEntry ? closestEntry.raw : closest;
       emitDragEnd({
         size: finalSize,
         velocity: releaseVelocityPxPerSec,
@@ -1560,6 +1756,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
       activeRatioRef.current = closest;
+      activeSnapRawRef.current = closestRaw;
       setActiveSnapIndex(idx >= 0 ? idx : null);
       const targetSize = Math.round(viewport * closest);
       if (canAnimateWithSpring()) {
@@ -1570,8 +1767,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       onSnapPointChangeRef.current?.(closest, idx);
     }, [
       position,
-      normalizedSnaps,
-      originalIndexOf,
+      getSnapEntries,
       effectiveDismissThreshold,
       canAnimateWithSpring,
       startSpringAnimation,
@@ -1666,7 +1862,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }
 
         const viewport = getViewportSize(position);
-        const maxSnap = normalizedSnaps[normalizedSnaps.length - 1] ?? 1;
+        const moveEntries = getSnapEntries(viewport);
+        const maxSnap = moveEntries[moveEntries.length - 1]?.value ?? 1;
         const maxSize = Math.round(viewport * maxSnap);
 
         // bottom/right grow toward negative delta; top/left grow toward positive delta
@@ -1690,7 +1887,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
 
         updateSize(nextSize);
       },
-      [position, isHorizontal, normalizedSnaps, updateSize]
+      [position, isHorizontal, getSnapEntries, updateSize]
     );
 
     const moveDragRef = useRef(moveDrag);
@@ -1804,9 +2001,21 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const isNested = parentNestedContext !== null;
     const dataState = open ? 'open' : 'closed';
     const dataDragging = isDragging ? 'true' : 'false';
-    const maxNonZeroSnap = normalizedSnaps[normalizedSnaps.length - 1] ?? 1;
-    const expandedRatio =
-      renderedSize > 0 && typeof window !== 'undefined'
+    // While hydrating, resolve px / rem snap points against the same fallback viewport and
+    // root font size as the server so `data-expanded` matches the server markup.
+    const renderSnapEntries = getSnapEntries(isHydrated ? undefined : DEFAULT_SSR_VIEWPORT);
+    const maxNonZeroSnap = renderSnapEntries[renderSnapEntries.length - 1]?.value ?? 1;
+    const expandedRatio = !isHydrated
+      ? open
+        ? resolveTargetRatio(
+            activeSnapPoint,
+            defaultSnapPoint,
+            verticalRatio,
+            DEFAULT_SSR_VIEWPORT,
+            () => DEFAULT_ROOT_FONT_SIZE
+          )
+        : 0
+      : renderedSize > 0 && typeof window !== 'undefined'
         ? renderedSize / Math.max(1, getViewportSize(position))
         : open
           ? activeRatioRef.current

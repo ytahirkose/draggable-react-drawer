@@ -1152,6 +1152,8 @@ describe('Drawer Component', () => {
         Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 600 });
         act(() => {
           window.dispatchEvent(new Event('resize'));
+          // resize handling is batched into the next animation frame
+          jest.advanceTimersByTime(16);
         });
 
         // Should preserve 0.75 ratio -> 450px instead of resetting to verticalRatio (0.5 -> 300px)

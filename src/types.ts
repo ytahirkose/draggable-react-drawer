@@ -5,6 +5,13 @@ export type DrawerModalMode = boolean | 'trap-focus';
 /** Behaviour of a fast flick toward the edge; see `DrawerProps.fastSwipeDismiss` */
 export type DrawerFastSwipeDismiss = 'lowest' | 'any';
 export type SnapPoint = number;
+/**
+ * A snap point as accepted by `snapPoints`, `activeSnapPoint` and `defaultSnapPoint`:
+ * a viewport fraction (`0`–`1`; values outside are clamped) or a fixed size string in
+ * `px` / `rem` (`'148px'`, `'20rem'`), clamped to the viewport. Numbers greater than 1 are
+ * still fractions (clamped to `1`), not pixels.
+ */
+export type SnapPointValue = number | `${number}px` | `${number}rem`;
 
 export interface NestedDrawerContextValue {
   /** Nesting depth of the enclosing drawer (0 for root drawers, 1 for first nested child, etc.) */
@@ -55,20 +62,25 @@ export interface DrawerProps {
   /** Initial size percentage (1-100) when opened (default: 100) */
   verticalRatio?: number;
   /**
-   * Snap points as fractions of viewport size (0 to 1). May be given in any order;
-   * indices passed to `snapTo(index)` and reported by `onSnapPointChange` always refer
-   * to this array as provided. Include `0` to enable swipe-to-dismiss.
+   * Snap points as fractions of the viewport size (0 to 1) and/or fixed sizes in `px` / `rem`
+   * (`'148px'`, `'20rem'`, clamped to the viewport and re-resolved when it resizes). May be
+   * given in any order; indices passed to `snapTo(index)` and reported by `onSnapPointChange`
+   * always refer to this array as provided. Include `0` to enable swipe-to-dismiss.
+   * @example snapPoints={[0, '148px', 0.5, 1]}
    */
-  snapPoints?: number[];
+  snapPoints?: SnapPointValue[];
   /**
-   * Controlled snap point fraction (0 to 1) matching `snapPoints`. When a finite number is
-   * passed the drawer is fully controlled: drag releases and `snapTo` report the target via
+   * Controlled snap point (a fraction 0 to 1, or a `px` / `rem` string) matching an entry of
+   * `snapPoints`. When a valid value is passed the drawer is fully controlled: drag releases and `snapTo` report the target via
    * `onSnapPointChange` and then settle onto whatever `activeSnapPoint` you render next
    * (snapping back if you keep the old value). `null`/`undefined` means uncontrolled.
    */
-  activeSnapPoint?: number | null;
-  /** Uncontrolled initial snap point fraction (0 to 1); takes precedence over `verticalRatio` */
-  defaultSnapPoint?: number;
+  activeSnapPoint?: SnapPointValue | null;
+  /**
+   * Uncontrolled initial snap point (a fraction 0 to 1, or a `px` / `rem` string); takes
+   * precedence over `verticalRatio`
+   */
+  defaultSnapPoint?: SnapPointValue;
   /**
    * Controls dialog modality:
    * - `true` (default): full modal dialog (`aria-modal="true"`, focus capture/restoration,
@@ -182,8 +194,11 @@ export interface DrawerProps {
   /** Called whenever drawer size (height or width in px) changes */
   onHeightChange?: (size: number) => void;
   /**
-   * Called when a drag release or `snapTo` settles on a snap point. `index` refers to the
-   * caller's original `snapPoints` array (or the default snap points when none are valid).
+   * Called when a drag release or `snapTo` settles on a snap point. `snapPoint` is the resolved
+   * viewport fraction and `index` refers to the caller's original `snapPoints` array (or the
+   * default snap points when none are valid). With px / rem snap points, use
+   * `snapPoints[index]` to get the value as written (for example `'148px'`) and pass that back
+   * as `activeSnapPoint`.
    */
   onSnapPointChange?: (snapPoint: number, index: number) => void;
   /** Called after the closing transition completes */
