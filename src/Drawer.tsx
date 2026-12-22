@@ -326,22 +326,36 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   });
 }
 
-function isInteractiveTarget(target: EventTarget | null): boolean {
+/**
+ * `target.closest(selector)`, but only when the match lies inside `boundary` (the panel).
+ * Ancestors outside the panel (for example an inline drawer rendered inside a link or a
+ * `[data-no-drag]` region of a parent drawer) must not change how this drawer drags.
+ */
+function closestWithin(
+  target: EventTarget | null,
+  selector: string,
+  boundary: HTMLElement | null
+): Element | null {
   if (typeof Element === 'undefined' || !(target instanceof Element)) {
-    return false;
+    return null;
   }
-  return Boolean(
-    target.closest(
-      'button, a, input, textarea, select, summary, [contenteditable="true"], [contenteditable=""], [data-no-drag]'
-    )
-  );
+  const match = target.closest(selector);
+  if (!match || (boundary && !boundary.contains(match))) {
+    return null;
+  }
+  return match;
 }
 
-function isHandleTarget(target: EventTarget | null): boolean {
-  if (typeof Element === 'undefined' || !(target instanceof Element)) {
-    return false;
-  }
-  return Boolean(target.closest('.draggable-react-drawer-handle, .drawer-handle'));
+const INTERACTIVE_SELECTOR =
+  'button, a, input, textarea, select, summary, [contenteditable="true"], [contenteditable=""], [data-no-drag]';
+const HANDLE_SELECTOR = '.draggable-react-drawer-handle, .drawer-handle';
+
+function isInteractiveTarget(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  return closestWithin(target, INTERACTIVE_SELECTOR, boundary) !== null;
+}
+
+function isHandleTarget(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  return closestWithin(target, HANDLE_SELECTOR, boundary) !== null;
 }
 
 function getAxisOverflow(el: HTMLElement, axis: 'x' | 'y'): string {
@@ -519,6 +533,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const handleRef = useRef<HTMLDivElement | null>(null);
     const previousActiveElementRef = useRef<HTMLElement | null>(null);
     const wasFocusedOnOpenRef = useRef(false);
+    /** Panel node that received focus management on open (survives StrictMode ref detaching) */
+    const focusedPanelRef = useRef<HTMLDivElement | null>(null);
     const drawerIdRef = useRef<number | null>(null);
     if (drawerIdRef.current === null) {
       drawerIdCounter += 1;
@@ -1199,6 +1215,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (!wasFocusedOnOpenRef.current) {
           wasFocusedOnOpenRef.current = true;
           const panel = panelRef.current;
+          focusedPanelRef.current = panel;
           const active = document.activeElement as HTMLElement | null;
           const opener = openerElementRef.current;
           // If a child (e.g. `autoFocus`) already took focus, restore to the original opener
@@ -1225,9 +1242,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
     }, [open, shouldRender, shouldTrapFocus]);
 
-    // Restore focus if the drawer is unmounted while still open
+    // Restore focus if the drawer is unmounted while still open. StrictMode's simulated
+    // unmount/remount runs this cleanup while the panel is still in the DOM; restoring then
+    // would steal focus from an `autoFocus` child, so only restore once the panel is gone.
     useEffect(() => {
       return () => {
+        const focusedPanel = focusedPanelRef.current;
+        if (focusedPanel && focusedPanel.isConnected) {
+          return;
+        }
         if (wasFocusedOnOpenRef.current) {
           wasFocusedOnOpenRef.current = false;
           const toRestore = previousActiveElementRef.current;
@@ -1766,8 +1789,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ) {
               return;
             }
-            const customHandle = isHandleTarget(e.target);
-            if (!customHandle && (handleOnly || isInteractiveTarget(e.target))) {
+            const customHandle = isHandleTarget(e.target, panelRef.current);
+            if (!customHandle && (handleOnly || isInteractiveTarget(e.target, panelRef.current))) {
               return;
             }
             beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
@@ -1782,8 +1805,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ) {
               return;
             }
-            const customHandle = isHandleTarget(e.target);
-            if (!customHandle && (handleOnly || isInteractiveTarget(e.target))) {
+            const customHandle = isHandleTarget(e.target, panelRef.current);
+            if (!customHandle && (handleOnly || isInteractiveTarget(e.target, panelRef.current))) {
               return;
             }
             beginGesture(
