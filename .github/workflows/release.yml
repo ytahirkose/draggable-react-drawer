@@ -1,11 +1,14 @@
 name: Release
 
 # Manual only, dry run by default.
-# - `verify` runs the full gate without any publish credentials or OIDC permission.
-# - `publish` (needs verify) gets `id-token: write` and NPM_TOKEN, installs with
-#   `--ignore-scripts`, and refuses a real publish unless the run is on `main` or a `v*` tag
-#   matching package.json; any run fails if that version is already on npm.
-# A real publish uses npm provenance: trust this workflow as a publisher on npm, or set NPM_TOKEN.
+# - `verify` (no credentials, no OIDC) runs the full gate, packs the tarball once and uploads it.
+# - `publish` runs in the `npm-publish` environment (configure required reviewers and allowed
+#   branches/tags for it in the repository settings, see RELEASING.md). It checks out nothing,
+#   installs and builds nothing: it downloads the tested tarball and runs `npm publish <tgz>`.
+#   A real publish is refused unless the run is on `main` or on a `v*` tag matching the version.
+#   Any run fails if that version is already on npm.
+# - dist-tag: `latest` only for a stable version greater than the current npm `latest`;
+#   otherwise (prerelease, backport) the `dist_tag` input is required.
 # Actions are pinned by commit SHA (tag in the trailing comment).
 on:
   workflow_dispatch:
@@ -14,6 +17,10 @@ on:
         description: Dry run (no publish)
         type: boolean
         default: true
+      dist_tag:
+        description: npm dist-tag (required for prereleases and versions not greater than the current latest)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -37,60 +44,98 @@ jobs:
       - name: Type-check, lint, test, build, smoke-test
         run: npm run type-check && npm run lint && npm test && npm run build && npm run test:dist
 
+      - name: Pack
+        run: |
+          mkdir -p pkg
+          npm pack --ignore-scripts --pack-destination pkg
+          ls -l pkg
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package
+          path: pkg/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     needs: verify
     runs-on: ubuntu-latest
+    environment: npm-publish
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Check ref and version
+      - name: Download tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: pkg
+
+      - name: Check ref, version and dist-tag
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          DIST_TAG_INPUT: ${{ inputs.dist_tag }}
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          NAME=$(node -p "require('./package.json').name")
-          VERSION=$(node -p "require('./package.json').version")
+          set -eu
+          set -- pkg/*.tgz
+          [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "::error::expected exactly one tarball"; exit 1; }
+          TGZ="$1"
+          NAME=$(tar -xOzf "$TGZ" package/package.json | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).name)")
+          VERSION=$(tar -xOzf "$TGZ" package/package.json | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).version)")
           echo "package: $NAME@$VERSION (ref: $REF)"
           if [ "$DRY_RUN" != "true" ]; then
             if [ "$REF" != "refs/heads/main" ] && [ "$REF_TYPE" != "tag" ]; then
               echo "::error::A real publish must run on main or a v* tag (got $REF)"; exit 1
             fi
             if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$VERSION" ]; then
-              echo "::error::Tag $REF_NAME does not match package.json version v$VERSION"; exit 1
+              echo "::error::Tag $REF_NAME does not match package version v$VERSION"; exit 1
             fi
           fi
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "::error::$NAME@$VERSION is already on npm"; exit 1
           fi
-          case "$VERSION" in
-            *-*) echo "NPM_DIST_TAG=next" >> "$GITHUB_ENV" ;;
-            *) echo "NPM_DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+          LATEST=$(npm view "$NAME" dist-tags.latest 2>/dev/null || true)
+          GREATER=$(node -e '
+            const parse = (v) => (/^(\d+)\.(\d+)\.(\d+)$/.exec(v) || []).slice(1).map(Number);
+            const [v, l] = [parse(process.argv[1]), parse(process.argv[2])];
+            if (v.length !== 3) { process.stdout.write("no"); process.exit(0); }   // prerelease
+            if (l.length !== 3) { process.stdout.write("yes"); process.exit(0); }  // first publish
+            for (let i = 0; i < 3; i++) if (v[i] !== l[i]) { process.stdout.write(v[i] > l[i] ? "yes" : "no"); process.exit(0); }
+            process.stdout.write("no");
+          ' "$VERSION" "$LATEST")
+          if [ -n "$DIST_TAG_INPUT" ]; then
+            DIST_TAG="$DIST_TAG_INPUT"
+          elif [ "$GREATER" = "yes" ]; then
+            DIST_TAG=latest
+          else
+            echo "::error::$VERSION is a prerelease or not greater than npm latest ($LATEST): set the dist_tag input"; exit 1
+          fi
+          case "$DIST_TAG" in
+            *[!a-zA-Z0-9._-]*) echo "::error::invalid dist-tag"; exit 1 ;;
           esac
-
-      - name: Install dependencies (no lifecycle scripts)
-        run: npm ci --ignore-scripts
-
-      - name: Build
-        run: npm run build && npm run test:dist
+          if [ "$DIST_TAG" = "latest" ] && [ "$GREATER" != "yes" ]; then
+            echo "::error::refusing to move latest from $LATEST to $VERSION"; exit 1
+          fi
+          echo "dist-tag: $DIST_TAG"
+          echo "NPM_DIST_TAG=$DIST_TAG" >> "$GITHUB_ENV"
+          echo "PKG_TGZ=$TGZ" >> "$GITHUB_ENV"
 
       - name: Publish (dry run)
         if: ${{ inputs.dry_run }}
-        run: npm publish --dry-run --provenance --access public --tag "$NPM_DIST_TAG" --ignore-scripts
+        run: npm publish "$PKG_TGZ" --dry-run --provenance --access public --tag "$NPM_DIST_TAG"
 
       - name: Publish
         if: ${{ !inputs.dry_run }}
-        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" --ignore-scripts
+        run: npm publish "$PKG_TGZ" --provenance --access public --tag "$NPM_DIST_TAG"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

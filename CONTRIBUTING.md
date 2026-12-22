@@ -84,6 +84,23 @@ npm run clean
 npm run build
 ```
 
+## 🚢 Releasing (maintainers)
+
+Releases go through `.github/workflows/release.yml` (Actions → Release → Run workflow). It is manual only and dry-runs by default.
+
+One-time setup by the repository owner:
+
+1. **Environment:** create an environment named `npm-publish` (Settings → Environments) with **required reviewers** and **deployment branches and tags** limited to `main` and `v*` tags. The publish job runs in it, so every real publish waits for a reviewer.
+2. **Credentials:** either add this repository and `release.yml` as a trusted publisher for the package on npmjs.com (preferred, no token), or add an `NPM_TOKEN` secret to the `npm-publish` environment.
+
+Each release:
+
+1. Bump `version` in `package.json`, update `CHANGELOG.md` and the version strings checked by `docsDrift.test.ts`, merge to `main`, and optionally push a `v<version>` tag.
+2. Run the workflow on `main` (or the tag) with `dry_run` checked and read the `npm publish --dry-run` output.
+3. Run it again with `dry_run` unchecked. `latest` is used only when the version is a stable release greater than the current npm `latest`; for a prerelease or a backport set the `dist_tag` input (for example `next` or `v2-latest`).
+
+The `verify` job builds and packs the tarball without any credentials; the `publish` job only downloads that tarball and runs `npm publish <tgz> --provenance`, so no project dependency runs with publish rights.
+
 ## 🐛 Bug Reports
 
 When reporting bugs, please include:
