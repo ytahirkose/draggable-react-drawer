@@ -339,6 +339,29 @@
       border: 1px solid var(--border);
     }
 
+    /* Used with the `unstyled` toggle: the drawer's inline look is off, these classes apply */
+    .demo-unstyled-panel {
+      background: var(--drawer-bg);
+      color: var(--drawer-text);
+      border: 2px dashed var(--accent, #0ea5e9);
+      border-radius: 24px 24px 0 0;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+    }
+    .demo-unstyled-panel[data-position='top'] { border-radius: 0 0 24px 24px; }
+    .demo-unstyled-panel[data-position='left'] { border-radius: 0 24px 24px 0; }
+    .demo-unstyled-panel[data-position='right'] { border-radius: 24px 0 0 24px; }
+    .demo-unstyled-panel[data-expanded='true'] { border-radius: 0; }
+    .demo-unstyled-panel:focus-visible { outline: 3px solid var(--accent, #0ea5e9); outline-offset: -3px; }
+    .demo-unstyled-panel .draggable-react-drawer-handle-bar {
+      width: 48px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--accent, #0ea5e9);
+    }
+    .demo-unstyled-panel[data-position='left'] .draggable-react-drawer-handle-bar,
+    .demo-unstyled-panel[data-position='right'] .draggable-react-drawer-handle-bar { width: 6px; height: 48px; }
+    .demo-unstyled-backdrop { background: rgba(14, 165, 233, 0.25); backdrop-filter: blur(2px); }
+
     .drawer-inner {
       padding: 20px 24px 28px;
       color: var(--drawer-text);
@@ -430,13 +453,14 @@
       <div>
         <div class="brand-row">
           <h1>draggable-react-drawer</h1>
-          <span class="pill accent">v2.6.0</span>
-          <span class="pill ok">~8.5 KB gzipped · 0 deps</span>
+          <span class="pill accent">v2.7.0</span>
+          <span class="pill ok">~10 KB gzipped · 0 deps</span>
           <span class="pill" id="runtime-badge">Initializing...</span>
         </div>
         <p class="subtitle">
           Zero-dependency accessible draggable drawer for React 18 &amp; 19 with multi-position edges,
-          nested scroll handoff, velocity-preserving spring physics, focus trapping, and imperative ref controls.
+          snap points in fractions, px or rem, nested scroll handoff, velocity-preserving spring physics,
+          an unstyled mode, focus trapping, and imperative ref controls.
         </p>
       </div>
       <div class="actions">
@@ -453,8 +477,11 @@
     const SNAP_PRESETS = {
       default: { label: '[0, 0.25, 0.5, 0.75, 1]', snaps: [0, 0.25, 0.5, 0.75, 1] },
       thirds: { label: '[0, 0.35, 0.7, 1]', snaps: [0, 0.35, 0.7, 1] },
-      persistent: { label: '[0.25, 0.6, 1] (no 0)', snaps: [0.25, 0.6, 1] }
+      persistent: { label: '[0.25, 0.6, 1] (no 0)', snaps: [0.25, 0.6, 1] },
+      pixels: { label: "[0, '160px', 0.6, 1]", snaps: [0, '160px', 0.6, 1] }
     };
+    const formatSnap = (v) => (typeof v === 'string' ? `'${v}'` : String(v));
+    const snapLabel = (v) => (typeof v === 'string' ? v : `${Math.round(v * 100)}%`);
 
     const htmlEl = document.documentElement;
     const themeBtn = document.getElementById('theme-btn');
@@ -494,7 +521,7 @@
         `  onOpenChange={setOpen}`,
         `  position="${s.position}"`,
         `  verticalRatio={${s.verticalRatio}}`,
-        `  snapPoints={[${s.snaps.join(', ')}]}`
+        `  snapPoints={[${s.snaps.map(formatSnap).join(', ')}]}`
       ];
       if (s.spring) lines.push(`  spring={{ stiffness: 260, damping: 24, mass: 1 }}`);
       if (!s.nestedScroll) lines.push(`  nestedScroll={false}`);
@@ -505,6 +532,9 @@
       if (!s.dragHandle) lines.push(`  dragHandle={false}`);
       if (s.handleOnly) lines.push(`  handleOnly`);
       if (s.dismissible === false) lines.push(`  dismissible={false}`);
+      if (s.fastSwipeDismiss === 'any') lines.push(`  fastSwipeDismiss="any"`);
+      if (s.unstyled) lines.push(`  unstyled`, `  className="demo-unstyled-panel"`, `  backdropClassName="demo-unstyled-backdrop"`);
+      lines.push(`  onOpenChangeComplete={(isOpen) => console.log('settled', isOpen)}`);
       lines.push(`  onDragEnd={(info) => console.log(info)}`);
       lines.push(`  aria-label="Interactive Drawer"`, `>`, `  {children}`, `</Drawer>`);
       return lines.join('\n');
@@ -530,7 +560,10 @@
         const [dragHandle, setDragHandle] = useState(true);
         const [handleOnly, setHandleOnly] = useState(false);
         const [dismissible, setDismissible] = useState(true);
+        const [fastSwipeAny, setFastSwipeAny] = useState(false);
+        const [unstyled, setUnstyled] = useState(false);
         const [lastDrag, setLastDrag] = useState('—');
+        const [settled, setSettled] = useState('—');
 
         const [liveSize, setLiveSize] = useState(0);
         const [lastSnap, setLastSnap] = useState('—');
@@ -612,6 +645,14 @@
                 'dismissible (Escape / backdrop / swipe can close)'
               ),
               h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: fastSwipeAny, onChange: (e) => setFastSwipeAny(e.target.checked) }),
+                'fastSwipeDismiss="any" (2.6: a fast flick dismisses from any snap point)'
+              ),
+              h('label', { className: 'check-label' },
+                h('input', { type: 'checkbox', checked: unstyled, onChange: (e) => setUnstyled(e.target.checked) }),
+                'unstyled (styled by the demo\'s own CSS classes instead)'
+              ),
+              h('label', { className: 'check-label' },
                 h('input', { type: 'checkbox', checked: backdrop, onChange: (e) => setBackdrop(e.target.checked) }),
                 'backdrop'
               ),
@@ -654,6 +695,10 @@
                   h('div', { className: 'stat-val' }, lastDrag)
                 ),
                 h('div', { className: 'stat-box' },
+                  h('div', { className: 'stat-label' }, 'onOpenChangeComplete'),
+                  h('div', { className: 'stat-val' }, settled)
+                ),
+                h('div', { className: 'stat-box' },
                   h('div', { className: 'stat-label' }, 'Physics'),
                   h('div', { className: 'stat-val' }, spring ? 'Spring' : 'CSS Ease')
                 )
@@ -676,7 +721,7 @@
             h('section', { className: 'card' },
               h('div', { className: 'card-title' }, 'Configuration JSX'),
               h('pre', { className: 'code' },
-                buildSnippet({ position, verticalRatio, snaps, spring, nestedScroll, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle, handleOnly, dismissible })
+                buildSnippet({ position, verticalRatio, snaps, spring, nestedScroll, backdrop, closeOnBackdropClick, closeOnEscape, draggable, dragHandle, handleOnly, dismissible, fastSwipeDismiss: fastSwipeAny ? 'any' : 'lowest', unstyled })
               )
             )
           ),
@@ -697,14 +742,21 @@
             dragHandle,
             handleOnly,
             dismissible,
-            style: {
-              backgroundColor: 'var(--drawer-bg)',
-              color: 'var(--drawer-text)',
-              border: '1px solid var(--border)'
-            },
+            fastSwipeDismiss: fastSwipeAny ? 'any' : 'lowest',
+            unstyled,
+            className: unstyled ? 'demo-unstyled-panel' : '',
+            backdropClassName: unstyled ? 'demo-unstyled-backdrop' : '',
+            style: unstyled
+              ? undefined
+              : {
+                  backgroundColor: 'var(--drawer-bg)',
+                  color: 'var(--drawer-text)',
+                  border: '1px solid var(--border)'
+                },
             onHeightChange: (size) => setLiveSize(size),
-            onSnapPointChange: (pt, idx) => setLastSnap(`${Math.round(pt * 100)}% (#${idx})`),
+            onSnapPointChange: (pt, idx) => setLastSnap(`${snapLabel(snaps[idx] ?? pt)} (#${idx})`),
             onCloseComplete: () => setCloseCount((c) => c + 1),
+            onOpenChangeComplete: (isOpen) => setSettled(isOpen ? 'opened' : 'closed'),
             onDragEnd: (info) =>
               setLastDrag(info.dismissed ? 'dismissed' : `${Math.round(info.snapPoint * 100)}% · ${Math.round(info.velocity)}px/s`),
             'aria-label': 'Interactive Demo Drawer'
@@ -723,7 +775,7 @@
                     type: 'button',
                     className: 'btn',
                     onClick: () => drawerRef.current?.snapTo(idx)
-                  }, pt === 0 ? 'snapTo(0) · Dismiss' : `snapTo(${idx}) · ${Math.round(pt * 100)}%`)
+                  }, pt === 0 ? `snapTo(${idx}) · Dismiss` : `snapTo(${idx}) · ${snapLabel(pt)}`)
                 ),
                 h('button', {
                   type: 'button',

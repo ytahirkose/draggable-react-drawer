@@ -7,9 +7,9 @@ Instructions and invariants for AI coding agents working in `draggable-react-dra
 Run inside `draggable-react-drawer/`:
 
 - `npm run type-check` — TypeScript check (`tsc --noEmit`)
-- `npm run lint` — ESLint across `src/`
-- `npm test` — Jest unit & SSR tests (`jest-environment-jsdom`)
-- `npm run test:dist` — Smoke-test built bundles (exports, `"use client"` banner, d.ts contents, gzip sizes); run after `npm run build`
+- `npm run lint` — ESLint across `src/` and `scripts/`
+- `npm test` — Jest unit & SSR tests (`jest-environment-jsdom`), including `docsDrift.test.ts`, which fails when a `DrawerProps` key is missing from `docs/GUIDE.md` / `llms.txt` or a version string is stale
+- `npm run test:dist` — Smoke-test built bundles (exports, `"use client"` banner, source-map offset, d.ts contents, gzip sizes); run after `npm run build`
 - `npm run build` — Build ESM (`dist/index.js`), CJS (`dist/index.cjs`), `.d.ts`, `.d.cts`, and sourcemaps via `tsup`
 - `npm pack --dry-run --json --cache /tmp/npm-cache` — Verify published tarball contents and size
 
@@ -23,9 +23,11 @@ Run inside `draggable-react-drawer/`:
 - `registry/draggable-drawer.json` — shadcn/ui-compatible registry block
 - `src/__tests__/Drawer.test.tsx` — Jest + Testing Library + SSR test suite
 - `src/__tests__/deepPass.test.tsx` — v2.6 regression tests (hydration, focus, IME Escape, `dismissible`, `handleOnly`, drag callbacks, scroll lock)
+- `src/__tests__/secondPass.test.tsx` — v2.7 regression tests (panel-scoped drag filters, StrictMode focus, snap index sync, background-scale queries, `unstyled`, `onOpenChangeComplete`, `fastSwipeDismiss`)
+- `src/__tests__/snapUnits.test.tsx` — `px` / `rem` snap points (resolution, clamping, resize, controlled, invalid values, SSR + hydration)
 - `scripts/smoke-dist.mjs` — dist smoke test (`npm run test:dist`)
-- CI (`.github/workflows/ci.yml`) runs Node 20/22/24 × React 18/19
-- `tsup.config.ts` — Bundler config; prepends `"use client";` at byte 0 of `dist/index.js` and `dist/index.cjs` after Rollup tree-shaking
+- CI (`.github/workflows/ci.yml`) runs Node 18/20/22/24 × React 18/19 (`engines` says `>=18`, so 18 must stay in the matrix) plus a package job (publint, attw, `npm audit --omit=dev`); `release.yml` is manual-dispatch only and dry-runs by default
+- `tsup.config.ts` — Bundler config; prepends `"use client";` at byte 0 of `dist/index.js` and `dist/index.cjs` after Rollup tree-shaking, shifts the source maps by one line and drops `sourcesContent`
 
 ## Non-Negotiable Invariants
 
@@ -35,7 +37,9 @@ Run inside `draggable-react-drawer/`:
 4. **No Node-only declaration leaks.** Published `.d.ts` and `.d.cts` must contain zero references to `Buffer`, `BufferEncoding`, or `NodeJS.*` (use `ReturnType<typeof setTimeout>`).
 5. **SSR safety.** Never touch `window` or `document` unconditionally during initial render; guard `matchMedia` and `querySelectorAll` (catch invalid selectors).
 6. **Clean global state restoration.** Module-level state (`scrollLockCount`, `openDrawerStack`, `scaledElements`) must always clean up symmetrically on close, rapid reopen, StrictMode double-mount, and abrupt unmount.
-7. **Original `snapPoints` indices.** `snapTo(index)`, `onSnapPointChange`, and `data-snap-index` always map back to the caller's unsorted array indices.
+7. **Original `snapPoints` indices.** `snapTo(index)`, `onSnapPointChange`, and `data-snap-index` always map back to the caller's unsorted array indices. `px` / `rem` snap points are resolved per viewport through `getSnapEntries()` (cached per viewport size); never read computed styles on drag frames.
 8. **Close requests go through `setOpenRef.current(false)`**, which calls both `setOpen` and `onOpenChange`. User-initiated closes (Escape, backdrop, swipe) must also respect `dismissible`.
-9. **Hydration parity.** The first client render while hydrating must match server markup (size `0`, no reduced-motion); use `useIsHydrated()`.
+9. **Hydration parity.** The first client render while hydrating must match server markup (size `0`, no reduced-motion, `px` / `rem` snap points resolved against the 800px fallback viewport and 16px root font size); use `useIsHydrated()`.
 10. **Touch isolation.** Touch drags are tracked strictly via `touchmove` / `touchend` / `touchcancel` (never hijacked by `pointermove` / `pointercancel`).
+11. **Callback signatures are frozen.** Do not add arguments to `onSnapPointChange` or fields to `DrawerDragEndInfo` casually: consumers' `toHaveBeenCalledWith(...)` assertions break on extra arguments.
+12. **Default look stays inline; `unstyled` removes only cosmetic styles.** Functional styles (position, size, transitions, z-index, pointer events, touch-action, backdrop opacity, handle padding) must remain in `unstyled` mode.

@@ -1,0 +1,46 @@
+name: Release
+
+# Manual only. Runs the full gate and `npm publish --dry-run` unless `dry_run` is unchecked;
+# a real publish uses npm provenance (requires the package to trust this workflow on npm, or an
+# NPM_TOKEN secret).
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (no publish)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check, lint, test, build, smoke-test
+        run: npm run type-check && npm run lint && npm test && npm run build && npm run test:dist
+
+      - name: Publish (dry run)
+        if: ${{ inputs.dry_run }}
+        run: npm publish --dry-run --provenance --access public
+
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

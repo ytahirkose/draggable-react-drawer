@@ -1,6 +1,6 @@
 ---
 name: draggable-react-drawer
-description: Build accessible, zero-dependency React 18/19 drawers, bottom sheets, sidebars, nested stacked drawers, and iOS-scaled modals using draggable-react-drawer v2.6+.
+description: Build accessible, zero-dependency React 18/19 drawers, bottom sheets, sidebars, nested stacked drawers, and iOS-scaled modals using draggable-react-drawer v2.7+.
 ---
 
 # Using `draggable-react-drawer`
@@ -40,10 +40,12 @@ export function SheetExample() {
         container={mounted ? document.body : null}
         position="bottom"
         verticalRatio={60}
-        snapPoints={[0, 0.35, 0.6, 1]}
+        snapPoints={[0, '160px', 0.6, 1]}
         spring={{ stiffness: 260, damping: 24, mass: 1 }}
         shouldScaleBackground
-        className="data-[expanded=true]:rounded-none data-[nested-open=true]:brightness-95"
+        unstyled
+        className="bg-white dark:bg-neutral-950 rounded-t-2xl shadow-2xl outline-none data-[expanded=true]:rounded-none data-[nested-open=true]:brightness-95"
+        backdropClassName="bg-black/50"
         aria-label="Details Sheet"
       >
         <div className="p-4">
@@ -66,7 +68,11 @@ export function SheetExample() {
 - **Selectable content (chat, code, docs):** `handleOnly` so only the handle drags.
 - **Analytics / gesture hooks:** `onDragStart()` and `onDragEnd({ size, velocity, snapPoint, snapIndex, dismissed })`.
 - **Initial focus:** `initialFocus={inputRef}` or `autoFocus` on a child.
-- **Controlled snap points:** Pass finite numeric `activeSnapPoint` and update it inside `onSnapPointChange(value, index)`.
+- **Controlled snap points:** Pass `activeSnapPoint` and update it inside `onSnapPointChange(fraction, index)`; with `px` / `rem` entries store `snapPoints[index]` (the first argument is always the resolved fraction).
+- **Fixed-size snap points:** `snapPoints={[0, '148px', 0.5, 1]}` (`px` / `rem` strings). Numbers are fractions; `400` does **not** mean pixels.
+- **Fast flicks:** default `fastSwipeDismiss="lowest"` moves one snap point per flick and dismisses only from the lowest; `fastSwipeDismiss="any"` = 2.6 behaviour.
+- **Tailwind / design-system styling:** pass `unstyled` and style with classes (inline defaults otherwise beat classes); the handle bar is `.draggable-react-drawer-handle-bar`.
+- **After the animation:** `onOpenChangeComplete(open)` (e.g. scroll a chat to the bottom once open).
 
 ## Nested Drawers
 
@@ -78,6 +84,7 @@ Simply render a child `<Drawer>` inside a parent `<Drawer>`'s children:
 ## Tailwind `data-*` Selectors
 
 - Panel: `data-state`, `data-dragging`, `data-expanded`, `data-position`, `data-snap-index`, `data-nested-open`
+- Combine with `unstyled` so these utilities are not overridden by the inline defaults.
 - Backdrop & handle: `data-state`, `data-dragging`, `data-position`
 
 ## Common Pitfalls
@@ -85,5 +92,6 @@ Simply render a child `<Drawer>` inside a parent `<Drawer>`'s children:
 1. **Passing sorted index when `snapPoints` is unsorted:** `snapTo(index)` and `onSnapPointChange` always use the original array order.
 2. **Expecting background scaling without `data-drawer-wrapper`:** Add `data-drawer-wrapper=""` on your app root, or pass `backgroundScaleTarget="#your-root"`.
 3. **Forgetting portal inside transformed layouts:** Use `container={mounted ? document.body : null}` to avoid CSS containing-block clipping.
-4. **Porting vaul code:** `direction` → `position`, `setActiveSnapPoint` → `onSnapPointChange`, add `0` to `snapPoints` for swipe-to-dismiss, px snap strings are not supported.
+4. **Porting vaul / Base UI code:** `direction` / `swipeDirection="down"` → `position="bottom"`, `setActiveSnapPoint` / `snapPoint` → `activeSnapPoint` + `onSnapPointChange`, add `0` to `snapPoints` for swipe-to-dismiss. `'148px'` strings work; Base UI's numeric pixels (`400`) must become `'400px'`. No compound parts (`Drawer.Root`, `Drawer.Content`): one `<Drawer>`.
+6. **Tailwind classes not applying:** add `unstyled`.
 5. **Custom controls inside panel triggering drag:** Use `data-no-drag` on custom interactive non-button widgets (`button`, `a`, `input`, `textarea`, `select`, `summary`, and `contenteditable` are already excluded).

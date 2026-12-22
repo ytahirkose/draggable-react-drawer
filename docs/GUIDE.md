@@ -25,9 +25,10 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `children` | `ReactNode` | — | **Required.** Drawer content |
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) when opened |
-| `snapPoints` | `number[]` | `[0, 0.25, 0.5, 0.75, 1]` | Normalized viewport snap points (`0`–`1`), any order. Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
-| `activeSnapPoint` | `number \| null` | — | Controlled snap point fraction (`0`–`1`). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
-| `defaultSnapPoint` | `number` | — | Uncontrolled initial snap fraction (`0`–`1`); takes precedence over `verticalRatio` |
+| `snapPoints` | `SnapPointValue[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions (`0`–`1`) and/or fixed sizes as `'<n>px'` / `'<n>rem'` strings, any order. See [Snap point units](#snap-point-units-px--rem). Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
+| `activeSnapPoint` | `SnapPointValue \| null` | — | Controlled snap point (fraction or `px` / `rem` string). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
+| `defaultSnapPoint` | `SnapPointValue` | — | Uncontrolled initial snap point (fraction or `px` / `rem` string); takes precedence over `verticalRatio` |
+| `fastSwipeDismiss` | `'lowest' \| 'any'` | `'lowest'` | What a fast flick does. `'lowest'`: move to the next snap point in the flick direction, dismiss only from the lowest non-zero one. `'any'`: 2.6 behaviour (a fast downward flick dismisses from any snap point). See [Fast flicks](#fast-flicks-fastswipedismiss) |
 | `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal dialog (`aria-modal="true"`, focus trap, default `backdrop` & `lockScroll`). `'trap-focus'`: focus capture/restoration and `Tab` trap only (no `aria-modal`, backdrop, or scroll lock unless overridden). `false`: non-modal panel |
 | `shouldScaleBackground` | `boolean` | `false` | Scale, translate, and round corners of `backgroundScaleTarget` (iOS-style, ref-counted inline-style snapshot/restore) |
 | `backgroundScaleTarget` | `string` | `'[data-drawer-wrapper]'` | CSS selector for the background wrapper scaled when `shouldScaleBackground` is `true` |
@@ -37,13 +38,14 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `spring` | `boolean \| SpringConfig` | `false` | Enable velocity-preserving `requestAnimationFrame` spring physics (`{ stiffness, damping, mass }`) |
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
 | `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
-| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a drag release (or a fast swipe toward the edge) closes the drawer. **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
+| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a slow drag release closes the drawer (fast flicks follow `fastSwipeDismiss`). **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
 | `backdrop` | `boolean` | `modal === true` | Show backdrop overlay (`true` when `modal={true}`, `false` otherwise) |
 | `onBackdropClick` | `() => void` | — | Custom backdrop click handler |
 | `closeOnBackdropClick` | `boolean` | `true` | Close drawer when backdrop is clicked |
 | `closeOnEscape` | `boolean` | `true` | Close drawer on `Escape` key (only the topmost open drawer reacts; ignored during IME composition) |
 | `dismissible` | `boolean` | `true` | When `false`, Escape, backdrop click and swipe-to-dismiss never close the drawer (a low release settles on the smallest non-zero snap point). `open={false}`, `ref.close()`, `snapTo` and a custom `onBackdropClick` still work |
 | `handleOnly` | `boolean` | `false` | Start drags only from the built-in handle or elements with the `drawer-handle` / `draggable-react-drawer-handle` class, so body text stays selectable |
+| `unstyled` | `boolean` | `false` | Drop the cosmetic inline styles (panel background, shadow, radius and `outline: none`, backdrop colour, handle bar size/colour) so your classes apply. See [Tailwind & `unstyled`](#tailwind-data--attributes-unstyled--shadcn-registry-block) |
 | `initialFocus` | `RefObject<HTMLElement \| null>` | — | Element focused when a focus-trapping drawer opens. Default: the panel, unless a child already took focus (e.g. `autoFocus`) |
 | `keyboardAware` | `boolean` | `true` | Resize with `window` / `visualViewport` (virtual keyboards) |
 | `lockScroll` | `boolean` | `modal === true` | Lock `document.body.overflow` while mounted (`true` when `modal={true}`, `false` otherwise) |
@@ -51,14 +53,15 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `container` | `Element \| null` | — (inline) | Optional `createPortal` target. When omitted the drawer renders inline — see [Portals & `position: fixed`](#portals--position-fixed) |
 | `className` | `string` | `''` | Additional CSS class for panel |
 | `style` | `CSSProperties` | `{}` | Inline styles for panel |
-| `handleClassName` | `string` | `''` | Additional CSS class for drag handle |
+| `handleClassName` | `string` | `''` | Additional CSS class for the drag handle wrapper (the bar inside has class `draggable-react-drawer-handle-bar`) |
 | `handleStyle` | `CSSProperties` | `{}` | Inline styles for drag handle wrapper |
 | `backdropClassName` | `string` | `''` | Additional CSS class for backdrop |
 | `backdropStyle` | `CSSProperties` | `{}` | Inline styles for backdrop |
 | `onHeightChange` | `(size: number) => void` | — | Fired whenever drawer height/width (`px`) changes |
-| `onSnapPointChange` | `(snapPoint: number, index: number) => void` | — | Fired when a drag release or `snapTo` settles on a snap point; `index` refers to your `snapPoints` array |
+| `onSnapPointChange` | `(snapPoint: number, index: number) => void` | — | Fired when a drag release or `snapTo` settles on a snap point. `snapPoint` is the resolved fraction; `index` refers to your `snapPoints` array (`snapPoints[index]` is the value as written, e.g. `'148px'`) |
 | `onCloseComplete` | `() => void` | — | Fired after closing transition unmounts the drawer |
-| `onDragStart` | `() => void` | — | Fired once per gesture when a drag actually moves the drawer |
+| `onOpenChangeComplete` | `(open: boolean) => void` | — | `true` once the opening transition or spring settles (or a drag / `snapTo` / `setHeight` / controlled snap change takes over first); `false` right after `onCloseComplete`. A close during opening only reports `false` |
+| `onDragStart` | `() => void` | — | Fired once per gesture when the pointer first moves (also when the size is already clamped at the largest snap point) |
 | `onDragEnd` | `(info: DrawerDragEndInfo) => void` | — | Fired on release of a drag that moved the drawer: `{ size, velocity /* px/s */, snapPoint, snapIndex, dismissed }` |
 | `aria-label` / `aria-labelledby` / `aria-describedby` | `string` | — | Standard dialog accessibility attributes |
 
@@ -120,10 +123,40 @@ Passing a finite number as `activeSnapPoint` makes the resting snap point fully 
 
 ```tsx
 const [snap, setSnap] = useState(0.5);
-<Drawer open={open} setOpen={setOpen} snapPoints={[0, 0.5, 1]} activeSnapPoint={snap} onSnapPointChange={(v) => setSnap(v)} />
+<Drawer open={open} setOpen={setOpen} snapPoints={[0, 0.5, 1]} activeSnapPoint={snap} onSnapPointChange={(v) => setSnap(v)}>
+  {children}
+</Drawer>
+
+// With px / rem snap points, store the value as written (the callback's first argument is a fraction):
+const points: SnapPointValue[] = [0, '240px', 1];
+const [snap2, setSnap2] = useState<SnapPointValue>('240px');
+<Drawer open={open} setOpen={setOpen} snapPoints={points} activeSnapPoint={snap2} onSnapPointChange={(_, i) => setSnap2(points[i])}>
+  {children}
+</Drawer>
 ```
 
 ---
+
+## Snap point units (`px` / `rem`)
+
+`snapPoints`, `activeSnapPoint` and `defaultSnapPoint` accept fixed sizes next to fractions:
+
+```tsx
+<Drawer open={open} onOpenChange={setOpen} snapPoints={[0, '148px', 0.5, 1]} defaultSnapPoint="148px" aria-label="Player">
+  {children}
+</Drawer>
+```
+
+- Numbers are viewport fractions. Values above `1` are clamped to `1` — they are **not** pixels (Base UI treats them as pixels; write `'400px'` here).
+- `'<n>px'` and `'<n>rem'` (`rem` uses the root font size, `16px` on the server) are clamped to the viewport. Invalid strings (`'10%'`, `'-5px'`, `'5 px'`) are ignored like `NaN`, and indices of the remaining entries are unchanged.
+- When the window or `visualViewport` resizes (virtual keyboard), a drawer resting on a `px` / `rem` snap point keeps that pixel size (clamped), while a fraction keeps its ratio. Resize bursts are applied once per animation frame.
+- The order of mixed entries is decided per viewport (`'500px'` is above `0.5` on an 800px screen and below it on a 1200px one).
+- `onSnapPointChange(snapPoint, index)` and `onDragEnd({ snapPoint })` report the resolved fraction; `snapPoints[index]` is the value as written.
+- Server rendering and hydration resolve them against an 800px fallback viewport, so the server markup matches; the measured size is applied after hydration.
+
+## Fast flicks (`fastSwipeDismiss`)
+
+A release faster than 0.5 px/ms is a flick. With the default `fastSwipeDismiss="lowest"` a flick moves to the next snap point beyond the release position in the flick direction (up or down) and only dismisses when no non-zero snap point lies below — so a quick flick on a fully open `[0, 0.5, 1]` sheet stops at `0.5`. Slow releases settle on the nearest snap point, or dismiss below `dismissThreshold`. `fastSwipeDismiss="any"` restores the 2.6 behaviour: a fast downward flick dismisses from any snap point and upward flicks settle on the nearest point.
 
 ## Dismissal, handle-only dragging & drag callbacks
 
@@ -143,7 +176,7 @@ const [snap, setSnap] = useState(0.5);
 </Drawer>
 ```
 
-- `onDragStart` / `onDragEnd` fire only for gestures that actually move the drawer (a tap on the handle fires neither).
+- `onDragStart` / `onDragEnd` fire only for gestures where the pointer moved (a tap on the handle fires neither).
 - `onDragEnd` runs before the drawer settles; `onSnapPointChange` still fires when it settles.
 - With `dismissible={false}` the drawer is still closed by your own code: `open={false}`, `ref.close()`, or `snapTo(<index of 0>)`.
 
@@ -200,17 +233,39 @@ export function AssistantSheet({ messages, streaming }: { messages: string[]; st
 | `<Drawer.Root open onOpenChange>` | `<Drawer open onOpenChange>` (or `setOpen`) |
 | `direction="bottom \| top \| left \| right"` | `position` |
 | `snapPoints={[0.25, 0.5, 1]}` (fractions) | `snapPoints={[0, 0.25, 0.5, 1]}` — add `0` to keep swipe-to-dismiss |
-| `snapPoints={['148px', 1]}` (px strings) | not supported yet; convert with `148 / window.innerHeight` |
+| `snapPoints={['148px', 1]}` (px strings) | same (`px` and `rem` strings are supported) |
 | `activeSnapPoint` + `setActiveSnapPoint` | `activeSnapPoint` + `onSnapPointChange={(value) => …}` |
 | `dismissible`, `handleOnly`, `modal` | same names |
 | `shouldScaleBackground` + `vaul-drawer-wrapper` attribute | `shouldScaleBackground` + `data-drawer-wrapper` (or `backgroundScaleTarget="[vaul-drawer-wrapper]"`) |
 | `onDrag` / `onRelease` | `onHeightChange(px)` / `onDragEnd(info)` |
+| `onAnimationEnd(open)` | `onOpenChangeComplete(open)` |
 | `Drawer.NestedRoot` | render a `<Drawer>` inside another `<Drawer>` |
 | `Drawer.Portal` | `container={mounted ? document.body : null}` |
 | `Drawer.Overlay` | built-in backdrop (`backdrop`, `backdropClassName`, `backdropStyle`) |
 | `Drawer.Handle` | built-in handle (`showHandle`) or any element with class `drawer-handle` |
 | `Drawer.Title` / `Drawer.Description` | your own heading + `aria-labelledby` / `aria-describedby` |
-| `fadeFromIndex`, `snapToSequentialPoint`, `repositionInputs` | not available |
+| `snapToSequentialPoint` | default behaviour (`fastSwipeDismiss="lowest"`: one snap point per flick) |
+| `fadeFromIndex`, `repositionInputs` | not available |
+
+## Coming from Base UI Drawer
+
+shadcn/ui's Drawer is built on [Base UI](https://base-ui.com/react/components/drawer) (its default library since July 2026). Base UI is a larger toolkit of unstyled compound parts; this package is a single styled-or-`unstyled` component with an imperative ref and no dependencies. Prop names below were checked against the Base UI Drawer docs on 2026-12-22.
+
+| Base UI | `draggable-react-drawer` |
+| --- | --- |
+| `<Drawer.Root open onOpenChange>` + `Portal` / `Backdrop` / `Popup` / `Content` | one `<Drawer open onOpenChange>` (built-in backdrop, `container` for the portal) |
+| `Drawer.Trigger`, `Drawer.Close`, `Drawer.createHandle()` | your own buttons calling `setOpen`, or `ref.close()` |
+| `swipeDirection` (`'down'` default; the dismiss direction) | `position` (the edge): `down` → `'bottom'`, `up` → `'top'`, `left` → `'left'`, `right` → `'right'` |
+| `snapPoints`, `snapPoint`, `defaultSnapPoint`, `onSnapPointChange` | `snapPoints`, `activeSnapPoint`, `defaultSnapPoint`, `onSnapPointChange(fraction, index)`. Base UI reads numbers above `1` as pixels; here use `'400px'` |
+| `snapToSequentialPoints` | closest: default `fastSwipeDismiss="lowest"` (one snap point per flick) |
+| `modal` (`true` / `false` / `'trap-focus'`) | same values |
+| `onOpenChangeComplete(open)` | same |
+| `disablePointerDismissal` | `closeOnBackdropClick={false}` (or `dismissible={false}` to also block Escape and swipe) |
+| `Popup` `initialFocus` (ref, boolean or function) | `initialFocus` (ref only) |
+| `data-base-ui-swipe-ignore` | `data-no-drag` |
+| `Drawer.Provider` + `Drawer.Indent` / `IndentBackground` | `shouldScaleBackground` + `data-drawer-wrapper` |
+| `Drawer.SwipeArea` (swipe to open), `Drawer.VirtualKeyboardProvider`, `keepMounted` | not available (`keyboardAware` resizes with the visual viewport) |
+| unstyled by default | pass `unstyled` |
 
 ## Stacked & nested drawers
 
@@ -238,10 +293,29 @@ Add `data-drawer-wrapper=""` to your app root and pass `shouldScaleBackground`:
 - Override the target selector via `backgroundScaleTarget="#app-root"`.
 - Original inline styles (`transform`, `transformOrigin`, `borderRadius`, `transition`, `overflow`) are snapshotted once and restored cleanly via ref-counting across stacked drawers (synchronously on unmount).
 - Malformed CSS selectors are caught safely and `prefers-reduced-motion: reduce` disables background scaling.
+- Matching elements are looked up when the drawer opens and reused while a drag is in progress (no DOM query per pointer move).
 
 ---
 
-## Tailwind `data-*` attributes & shadcn registry block
+## Tailwind, `data-*` attributes, `unstyled` & shadcn registry block
+
+By default the panel, backdrop and handle bar carry inline cosmetic styles (white background, 16px corner radius, shadow, `outline: none`, `rgba(0, 0, 0, 0.5)` backdrop, grey bar). Inline styles beat classes, so for Tailwind pass `unstyled` and style everything with classes:
+
+```tsx
+<Drawer
+  open={open}
+  onOpenChange={setOpen}
+  unstyled
+  className="bg-white dark:bg-neutral-950 rounded-t-2xl shadow-2xl outline-none focus-visible:ring-2 data-[expanded=true]:rounded-none"
+  backdropClassName="bg-black/50"
+  handleClassName="[&>.draggable-react-drawer-handle-bar]:h-1 [&>.draggable-react-drawer-handle-bar]:w-9 [&>.draggable-react-drawer-handle-bar]:rounded-full [&>.draggable-react-drawer-handle-bar]:bg-neutral-300"
+  aria-label="Settings"
+>
+  {children}
+</Drawer>
+```
+
+`unstyled` keeps everything the drawer needs to work: fixed positioning, size and its transition (`0ms` under `prefers-reduced-motion`), z-index, pointer events, `touch-action`, backdrop opacity and the handle's padded hit area. The handle bar keeps its class but has no size until you style it.
 
 | Attribute | Elements | Values |
 | --- | --- | --- |
@@ -252,7 +326,7 @@ Add `data-drawer-wrapper=""` to your app root and pass `shouldScaleBackground`:
 | `data-snap-index` | panel | Original `snapPoints` array index (omitted if unaligned) |
 | `data-nested-open` | panel | `"true"` \| `"false"` |
 
-Use `registry/draggable-drawer.json` for a ready-made shadcn/ui-compatible Tailwind wrapper component.
+Use `registry/draggable-drawer.json` (also exported as `draggable-react-drawer/registry/draggable-drawer.json`) for a ready-made shadcn/ui-compatible wrapper that uses `unstyled` and Tailwind classes only.
 
 ---
 
@@ -272,13 +346,13 @@ The drag axis, handle orientation, handle edge placement, and border radius auto
 </Drawer>
 ```
 
-When `dragHandle={false}` (or `showHandle={false}`) is passed while `draggable={true}`, non-interactive panel areas remain draggable while clicks on `button`, `a`, `input`, `textarea`, `select`, and `[data-no-drag]` elements behave normally.
+When `dragHandle={false}` (or `showHandle={false}`) is passed while `draggable={true}`, non-interactive panel areas remain draggable while clicks on `button`, `a`, `input`, `textarea`, `select`, `summary`, `contenteditable` and `[data-no-drag]` elements behave normally. Only elements inside the panel count: a drawer rendered inline inside a link or a `[data-no-drag]` region stays draggable.
 
 ---
 
 ## Nested Scrollable Content Handoff (`nestedScroll`)
 
-Enabled by default (`nestedScroll={true}`), `Drawer` walks ancestors from `e.target` up to the drawer container to detect scrollable containers (`overflowY: 'auto' | 'scroll'` with `scrollHeight > clientHeight`, or `overflowX` with `scrollWidth > clientWidth`):
+Enabled by default (`nestedScroll={true}`), `Drawer` walks ancestors from `e.target` up to the drawer container to detect scrollable containers (`overflowY: 'auto' | 'scroll' | 'overlay'` with `scrollHeight > clientHeight`, or `overflowX` with `scrollWidth > clientWidth`):
 
 - **`bottom`:** Dragging down (`deltaY > 0`) only initiates drawer drag when scrollable Y ancestors have `scrollTop <= 0`; scrolling inside the list (`scrollTop > 0` or dragging up) scrolls the list cleanly.
 - **`top`:** Dragging up (`deltaY < 0`) requires `scrollTop + clientHeight >= scrollHeight - 1`.
@@ -311,11 +385,12 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 ## Accessibility & Reduced Motion
 
 - Renders with `role="dialog"` and `tabIndex={-1}`; `aria-modal="true"` is set only when `modal` is `true` (the default).
-- When `modal` (or `'trap-focus'`), moves focus into the dialog when opened (to `initialFocus`, or keeps a child's `autoFocus`, otherwise the panel) and restores focus to the element that opened it when closed (or unmounted while open).
+- When `modal` (or `'trap-focus'`), moves focus into the dialog when opened (to `initialFocus`, or keeps a child's `autoFocus`, otherwise the panel) and restores focus to the element that opened it when closed (or unmounted while open). This also holds under `React.StrictMode`'s development double mount.
+- With `unstyled`, the panel no longer has `outline: none`, so add your own focus style (for example `outline-none focus-visible:ring-2`).
 - When `modal`, traps `Tab` / `Shift+Tab` inside tabbable drawer children (negative `tabIndex`, disabled controls, disabled `fieldset` contents, `hidden` / `inert` / `aria-hidden` subtrees are skipped).
 - `Escape` is ignored while an IME composition is active, so CJK users can cancel a composition without closing the drawer.
 - In development, logs a one-time `console.warn` when the dialog has neither `aria-label` nor `aria-labelledby`.
-- Honors `prefers-reduced-motion: reduce` by setting transition duration to `0ms`.
+- Honors `prefers-reduced-motion: reduce` by setting transition duration to `0ms` (with or without `unstyled`).
 - Locks `document.body.style.overflow` while mounted (`lockScroll`, defaults to `modal`), adds `padding-right` equal to the removed scrollbar width so the page does not shift, and restores both on close/unmount (ref-counted across drawers).
 
 ---

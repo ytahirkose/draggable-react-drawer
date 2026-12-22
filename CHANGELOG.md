@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-22
+
+### Behaviour changes
+- **Fast flicks now step to the adjacent snap point instead of dismissing from anywhere.** In 2.6 a quick 40–60px downward flick on a fully open sheet with `snapPoints={[0, 0.5, 1]}` closed it, skipping `0.5`, and upward flicks were ignored. A flick (faster than 0.5 px/ms) now moves to the next snap point beyond the release position in the flick direction, up or down, and only dismisses when no non-zero snap point lies below (same idea as vaul and Base UI). Slow releases and `dismissThreshold` are unchanged. **To keep the 2.6 behaviour pass `fastSwipeDismiss="any"`.**
+- Window / `visualViewport` resize handling is batched into one update per animation frame (it used to run synchronously for every event).
+- `onHeightChange` is no longer called again with an unchanged size (resize events without a viewport change, drags clamped at the largest snap point).
+
+### Added
+- **px / rem snap points:** `snapPoints`, `activeSnapPoint` and `defaultSnapPoint` accept `'148px'` / `'20rem'` strings next to fractions, e.g. `snapPoints={[0, '148px', 0.5, 1]}`. They are clamped to the viewport and keep their pixel size when the viewport (or virtual keyboard) resizes. Numbers are still fractions; values above `1` are clamped to `1` (they do not mean pixels). New exported type `SnapPointValue`; `SnapPoint` is unchanged. `onSnapPointChange(snapPoint, index)` still reports the resolved fraction, so use `snapPoints[index]` for the value as written.
+- **`unstyled`** (default `false`): drops the cosmetic inline styles (panel background, shadow, corner radius and `outline: none`, backdrop colour, handle bar size/colour) so Tailwind or other classes apply without `!important`. Position, size, transitions, z-index, pointer events, `touch-action`, backdrop opacity and the handle's hit area are kept. The handle bar now has the `draggable-react-drawer-handle-bar` class.
+- **`onOpenChangeComplete(open)`** (Base UI naming): `true` once the opening transition or spring settles (or as soon as a drag, `snapTo`, `setHeight` or a controlled snap change takes over), `false` right after `onCloseComplete`.
+- **`fastSwipeDismiss`**: `'lowest'` (default) or `'any'` (2.6 behaviour). New exported type `DrawerFastSwipeDismiss`.
+- `./registry/draggable-drawer.json` subpath export.
+- Docs: Base UI Drawer comparison and prop mapping, a "Do / Don't" list for AI coding agents in `llms.txt`, and a test that fails when a `DrawerProps` key is missing from `docs/GUIDE.md` or `llms.txt` or when version strings drift.
+
+### Fixed
+- **StrictMode stole focus from `autoFocus` children** in development (Next.js App Router dev runs StrictMode): the simulated unmount ran the "restore focus on unmount" cleanup while the panel was still mounted, and the panel then took focus. The 2.6 `autoFocus` fix now also holds under StrictMode.
+- **Inline drawers inside a link, `[data-no-drag]` region or `.drawer-handle` element** could not be dragged by their body (or treated every target as a handle): the interactive/handle checks walked past the panel. They are now limited to the panel.
+- **The shadcn registry block's Tailwind classes never applied** (`dark:bg-…`, `rounded-none`, `bg-black/50`) because inline styles always win. The block now uses `unstyled` and styles everything with classes.
+- **`data-snap-index` went stale** when `snapPoints` changed while open.
+- **Background scaling re-queried the DOM on every drag frame** (`querySelectorAll` and five style writes per pointer move with `shouldScaleBackground`). Elements are now reused for the duration of a gesture and unchanged frames are skipped.
+- **Source maps were off by one line** because the `"use client"` banner was prepended after they were generated. `sourcesContent` is no longer shipped (each map shrinks from about 126 kB to about 60 kB).
+- The test suite failed on Node 18 (a `matchMedia` mock was not restored on Node 18's vm context). CI now also runs Node 18, which `engines` (`>=18`) claims.
+
+### Maintenance
+- CI: Node 18/20/22/24 × React 18/19, plus `publint`, `@arethetypeswrong/cli` and `npm audit --omit=dev`.
+- Optional `release.yml` workflow: manual dispatch only, dry run by default, publishes with npm provenance when `dry_run` is turned off.
+
 ## [2.6.0] - 2026-12-21
 
 ### Added

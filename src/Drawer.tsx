@@ -601,6 +601,16 @@ function getNestedPanelStyle(
   };
 }
 
+/**
+ * Accessible draggable drawer / bottom sheet. Controlled: pass `open` and `onOpenChange` (or
+ * `setOpen`). One component, no compound parts.
+ *
+ * @example
+ * const [open, setOpen] = useState(false);
+ * <Drawer open={open} onOpenChange={setOpen} snapPoints={[0, '160px', 1]} aria-label="Details">
+ *   <p>Content</p>
+ * </Drawer>
+ */
 const Drawer = forwardRef<DrawerRef, DrawerProps>(
   (
     {

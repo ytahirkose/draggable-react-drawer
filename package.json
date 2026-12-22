@@ -1,8 +1,8 @@
 {
   "name": "draggable-react-drawer",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "type": "module",
-  "description": "A standalone, zero-dependency, accessible, and customizable draggable drawer component for React 18 and React 19",
+  "description": "A zero-dependency, accessible draggable drawer and bottom sheet for React 18 and 19: snap points (fractions, px, rem), nested drawers, spring physics, unstyled/Tailwind mode. A maintained vaul alternative.",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -18,6 +18,7 @@
       }
     },
     "./llms.txt": "./llms.txt",
+    "./registry/draggable-drawer.json": "./registry/draggable-drawer.json",
     "./package.json": "./package.json"
   },
   "sideEffects": false,
@@ -55,7 +56,10 @@
     "snap-points",
     "focus-trap",
     "nextjs",
-    "ssr"
+    "ssr",
+    "base-ui",
+    "unstyled",
+    "ai-chat"
   ],
   "author": "Yaşar Tahir Köse",
   "license": "MIT",
