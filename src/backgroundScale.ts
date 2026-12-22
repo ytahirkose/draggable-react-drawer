@@ -107,15 +107,23 @@ function clearRestoreTimer(entry: BackgroundScaleEntry): void {
 /**
  * Applies ref-counted iOS-style background scaling to all elements matching `selector`.
  * Original inline styles are snapshotted once when the first drawer scales an element
- * and restored verbatim once every scaling drawer closes or unmounts.
+ * and restored verbatim once every scaling drawer closes or unmounts. Pass
+ * `reusePreviousTargets` while a drag gesture is in progress to skip `querySelectorAll`.
  */
 export function updateBackgroundScale(
   drawerId: number,
   selector: string,
   request: DrawerScaleRequest,
-  previousTargets: HTMLElement[]
+  previousTargets: HTMLElement[],
+  reusePreviousTargets = false
 ): HTMLElement[] {
-  const targets = queryTargets(selector);
+  // During a drag gesture this runs on every pointer move; reuse the elements found when the
+  // gesture started instead of re-querying the document, as long as they are still attached.
+  const canReuse =
+    reusePreviousTargets &&
+    previousTargets.length > 0 &&
+    previousTargets.every((el) => el.isConnected && scaledElements.has(el));
+  const targets = canReuse ? previousTargets : queryTargets(selector);
   const nextSet = new Set(targets);
 
   // Release any elements that are no longer matched by the updated selector

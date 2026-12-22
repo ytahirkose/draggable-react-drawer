@@ -234,4 +234,44 @@ describe('v2.7 regression tests', () => {
       expect(onHeightChange).not.toHaveBeenCalled();
     });
   });
+
+  describe('background scaling performance', () => {
+    it('does not re-query the background wrapper on every drag move or spring frame', () => {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-drawer-wrapper', '');
+      document.body.appendChild(wrapper);
+      const ref = React.createRef<DrawerRef>();
+      try {
+        render(
+          <Drawer ref={ref} open setOpen={() => {}} aria-label="Scale" spring shouldScaleBackground snapPoints={[0, 0.5, 1]}>
+            <div>c</div>
+          </Drawer>
+        );
+        flush(1500);
+        const spy = jest.spyOn(document, 'querySelectorAll');
+        const wrapperQueries = () => spy.mock.calls.filter((c) => c[0] === '[data-drawer-wrapper]').length;
+
+        const handle = screen.getByTestId('drawer-handle');
+        fireEvent.mouseDown(handle, { button: 0, clientY: 0 });
+        for (let i = 1; i <= 30; i++) {
+          fireEvent.mouseMove(window, { clientY: i * 2 });
+        }
+        expect(wrapperQueries()).toBeLessThanOrEqual(1);
+        // The wrapper still follows the drag
+        expect(wrapper.style.transform).toMatch(/scale\(0\.9[4-9]/);
+
+        spy.mockClear();
+        act(() => {
+          ref.current?.snapTo(1);
+        });
+        fireEvent.mouseUp(window);
+        flush(2000);
+        expect(wrapperQueries()).toBeLessThanOrEqual(2);
+        expect(wrapper.style.transform).toBe('translate3d(0, 8.00px, 0) scale(0.9400)');
+        spy.mockRestore();
+      } finally {
+        wrapper.remove();
+      }
+    });
+  });
 });

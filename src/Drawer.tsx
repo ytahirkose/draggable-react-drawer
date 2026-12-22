@@ -1177,8 +1177,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     }, [effectiveLockScroll, shouldRender]);
 
     // Ref-counted iOS-style background wrapper scaling
+    const lastScaleRequestKeyRef = useRef<string | null>(null);
     useEffect(() => {
       if (!shouldScaleBackground || reducedMotion || !open) {
+        lastScaleRequestKeyRef.current = null;
         if (scaledTargetsRef.current.length > 0) {
           releaseBackgroundScale(
             drawerId,
@@ -1196,11 +1198,20 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const baseline = Math.max(1, Math.round(viewport * (activeRatioRef.current || 1)));
       const progress = isDragging ? clampFraction(currentSize / baseline) : 1;
 
+      // Outside a drag the request only depends on these values; skip spring/resize frames
+      // that change nothing (they would re-query the DOM and rewrite identical styles).
+      const requestKey = `${backgroundScaleTarget}|${effectiveDuration}|${isDragging}|${progress}`;
+      if (!isDragging && lastScaleRequestKeyRef.current === requestKey && scaledTargetsRef.current.length > 0) {
+        return;
+      }
+      lastScaleRequestKeyRef.current = requestKey;
+
       scaledTargetsRef.current = updateBackgroundScale(
         drawerId,
         backgroundScaleTarget,
         { progress, durationMs: effectiveDuration, isDragging },
-        scaledTargetsRef.current
+        scaledTargetsRef.current,
+        isDragging
       );
     }, [
       shouldScaleBackground,
