@@ -101,6 +101,14 @@ export interface DrawerProps {
    */
   handleOnly?: boolean;
   /**
+   * Skip the cosmetic inline styles (panel background, shadow, corner radius and focus
+   * `outline: none`, backdrop colour, handle bar size/colour) so classes such as Tailwind
+   * utilities can style the drawer without `!important`. Functional styles (position, size,
+   * transitions, z-index, pointer events, touch-action, backdrop opacity, handle hit area)
+   * are kept. The handle bar keeps the `draggable-react-drawer-handle-bar` class. (default: false)
+   */
+  unstyled?: boolean;
+  /**
    * Element to focus when a focus-trapping drawer opens. By default the panel itself is
    * focused, unless a child already took focus (for example via `autoFocus`).
    */

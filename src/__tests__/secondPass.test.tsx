@@ -274,4 +274,89 @@ describe('v2.7 regression tests', () => {
       }
     });
   });
+
+  describe('unstyled', () => {
+    it('keeps the cosmetic inline styles by default', () => {
+      render(
+        <Drawer open setOpen={() => {}} aria-label="Default">
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      const panel = screen.getByRole('dialog');
+      expect(panel.style.backgroundColor).toBe('rgb(255, 255, 255)');
+      expect(panel.style.borderRadius).toBe('16px 16px 0 0');
+      expect(panel.style.outline).toBe('none');
+      const bar = panel.querySelector('.draggable-react-drawer-handle-bar') as HTMLElement;
+      expect(bar.style.backgroundColor).toBe('rgb(209, 213, 219)');
+      const backdrop = document.querySelector('.draggable-react-drawer-backdrop') as HTMLElement;
+      expect(backdrop.style.backgroundColor).toBe('rgba(0, 0, 0, 0.5)');
+    });
+
+    it('drops cosmetic styles but keeps functional ones', () => {
+      render(
+        <Drawer open setOpen={() => {}} aria-label="Unstyled" unstyled className="bg-white dark:bg-black">
+          <div>c</div>
+        </Drawer>
+      );
+      flush(400);
+      const panel = screen.getByRole('dialog');
+      expect(panel).toHaveClass('draggable-react-drawer', 'bg-white', 'dark:bg-black');
+      expect(panel.style.backgroundColor).toBe('');
+      expect(panel.style.boxShadow).toBe('');
+      expect(panel.style.borderRadius).toBe('');
+      expect(panel.style.outline).toBe('');
+      // functional
+      expect(panel.style.position).toBe('fixed');
+      expect(panel.style.height).toBe('800px');
+      expect(panel.style.zIndex).toBe('1001');
+      expect(panel.style.transition).toBe('height 300ms ease-in-out');
+      expect(panel.style.overflow).toBe('hidden');
+
+      const backdrop = document.querySelector('.draggable-react-drawer-backdrop') as HTMLElement;
+      expect(backdrop.style.backgroundColor).toBe('');
+      expect(backdrop.style.opacity).toBe('1');
+      expect(backdrop.style.position).toBe('fixed');
+
+      const handle = screen.getByTestId('drawer-handle');
+      expect(handle.style.padding).toBe('10px 0px');
+      expect(handle.style.touchAction).toBe('none');
+      const bar = handle.querySelector('.draggable-react-drawer-handle-bar') as HTMLElement;
+      expect(bar.getAttribute('style')).toBeNull();
+    });
+
+    it('still drags from the handle and honours reduced motion when unstyled', () => {
+      const original = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: jest.fn().mockReturnValue({
+          matches: true,
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn()
+        })
+      });
+      try {
+        const onDragStart = jest.fn();
+        render(
+          <Drawer open setOpen={() => {}} aria-label="Unstyled" unstyled onDragStart={onDragStart}>
+            <div>c</div>
+          </Drawer>
+        );
+        flush(400);
+        expect(screen.getByRole('dialog').style.transition).toBe('height 0ms ease-in-out');
+        const handle = screen.getByTestId('drawer-handle');
+        fireEvent.mouseDown(handle, { button: 0, clientY: 100 });
+        fireEvent.mouseMove(window, { clientY: 200 });
+        fireEvent.mouseUp(window);
+        expect(onDragStart).toHaveBeenCalledTimes(1);
+      } finally {
+        if (typeof original === 'function') {
+          Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+        } else {
+          delete (window as { matchMedia?: unknown }).matchMedia;
+        }
+      }
+    });
+  });
 });

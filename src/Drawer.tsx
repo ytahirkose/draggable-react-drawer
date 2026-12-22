@@ -498,6 +498,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       closeOnEscape = true,
       dismissible = true,
       handleOnly = false,
+      unstyled = false,
       initialFocus,
       keyboardAware = true,
       position = 'bottom',
@@ -1748,12 +1749,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }}
       >
         <div
-          style={{
-            width: isHorizontal ? '4px' : '36px',
-            height: isHorizontal ? '36px' : '4px',
-            borderRadius: '9999px',
-            backgroundColor: '#d1d5db'
-          }}
+          className="draggable-react-drawer-handle-bar"
+          style={
+            unstyled
+              ? undefined
+              : {
+                  width: isHorizontal ? '4px' : '36px',
+                  height: isHorizontal ? '36px' : '4px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#d1d5db'
+                }
+          }
         />
       </div>
     ) : null;
@@ -1783,7 +1789,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             style={{
               position: 'fixed',
               inset: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              ...(unstyled ? null : { backgroundColor: 'rgba(0, 0, 0, 0.5)' }),
               zIndex: effectiveZIndex,
               opacity: open ? 1 : 0,
               pointerEvents: open ? undefined : 'none',
@@ -1850,13 +1856,18 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           style={{
             position: 'fixed',
             zIndex: effectiveZIndex + 1,
-            backgroundColor: '#ffffff',
-            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2)',
-            borderRadius: borderRadiusDefault,
+            // Cosmetic defaults; `unstyled` leaves them (and the focus outline) to your CSS
+            ...(unstyled
+              ? null
+              : {
+                  backgroundColor: '#ffffff',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.2)',
+                  borderRadius: borderRadiusDefault,
+                  outline: 'none'
+                }),
             display: 'flex',
             flexDirection: isHorizontal ? 'row' : 'column',
             overflow: 'hidden',
-            outline: 'none',
             pointerEvents: open ? undefined : 'none',
             // Without nested-scroll handoff the whole panel is a drag surface, so opt out of
             // native panning there. With nestedScroll the content must stay pannable; drags
