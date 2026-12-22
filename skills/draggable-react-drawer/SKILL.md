@@ -70,7 +70,7 @@ export function SheetExample() {
 - **Initial focus:** `initialFocus={inputRef}` or `autoFocus` on a child.
 - **Controlled snap points:** Pass `activeSnapPoint` and update it inside `onSnapPointChange(fraction, index)`; with `px` / `rem` entries store `snapPoints[index]` (the first argument is always the resolved fraction).
 - **Fixed-size snap points:** `snapPoints={[0, '148px', 0.5, 1]}` (`px` / `rem` strings). Numbers are fractions; `400` does **not** mean pixels.
-- **Fast flicks:** default `fastSwipeDismiss="lowest"` moves one snap point per flick and dismisses only from the lowest; `fastSwipeDismiss="any"` = 2.6 behaviour.
+- **Fast flicks:** default `fastSwipeDismiss="lowest"` moves one snap point per flick and dismisses only from the lowest; a small peek (`'148px'`) is not closed by an upward or small drag. `fastSwipeDismiss="any"` = the 2.6 rules.
 - **Tailwind / design-system styling:** pass `unstyled` and style with classes (inline defaults otherwise beat classes); the handle bar is `.draggable-react-drawer-handle-bar`.
 - **After the animation:** `onOpenChangeComplete(open)` (e.g. scroll a chat to the bottom once open).
 

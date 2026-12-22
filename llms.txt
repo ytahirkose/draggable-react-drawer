@@ -18,7 +18,7 @@ npm install draggable-react-drawer
 
 - `Drawer` (named and default export) — one forwardRef component (no compound parts)
 - `NestedDrawerContext` — React context coordinating nested drawers (used automatically by `Drawer`)
-- Types: `DrawerProps`, `DrawerRef`, `DrawerDragEndInfo`, `DrawerPosition`, `DrawerModalMode`, `DrawerFastSwipeDismiss`, `SpringConfig`, `SnapPoint` (`number`), `SnapPointValue` (`number | '<n>px' | '<n>rem'`), `NestedDrawerContextValue` (`DrawerState` deprecated)
+- Types: `DrawerProps`, `DrawerRef`, `DrawerDragEndInfo`, `DrawerPosition`, `DrawerModalMode`, `DrawerFastSwipeDismiss`, `SpringConfig`, `SnapPoint` (`number`), `SnapPointValue` (`number | '<n>px' | '<n>rem'`), `SnapPointInput` (`SnapPointValue` or any string, so plain `(string | number)[]` arrays type-check; invalid strings are ignored with a dev warning), `NestedDrawerContextValue` (`DrawerState` deprecated)
 - Subpaths: `draggable-react-drawer/llms.txt`, `draggable-react-drawer/registry/draggable-drawer.json`
 
 ## Do / Don't (common mistakes)
@@ -40,10 +40,10 @@ npm install draggable-react-drawer
 - `children: ReactNode` (required) — drawer body
 - `position?: 'bottom' | 'top' | 'left' | 'right'` (default: `'bottom'`)
 - `verticalRatio?: number` (default: `100`) — initial size percentage (`1`–`100`)
-- `snapPoints?: SnapPointValue[]` (default: `[0, 0.25, 0.5, 0.75, 1]`) — fractions and/or `'<n>px'` / `'<n>rem'` strings in any order; `px` / `rem` are clamped to the viewport and keep their size when it resizes; indices always match the caller's array
-- `activeSnapPoint?: SnapPointValue | null` — controlled snap point
-- `defaultSnapPoint?: SnapPointValue` — uncontrolled initial snap point (overrides `verticalRatio`)
-- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves to the next snap point in the flick direction and only dismisses from the lowest one; `'any'` = 2.6 behaviour (a fast downward flick dismisses from any snap point)
+- `snapPoints?: readonly SnapPointInput[]` (default: `[0, 0.25, 0.5, 0.75, 1]`) — fractions and/or `'<n>px'` / `'<n>rem'` strings in any order; `px` / `rem` are clamped to the viewport and keep their size when it resizes; indices always match the caller's array
+- `activeSnapPoint?: SnapPointInput | null` — controlled snap point
+- `defaultSnapPoint?: SnapPointInput` — uncontrolled initial snap point (overrides `verticalRatio`)
+- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves to the next snap point in the flick direction and only dismisses from the lowest one; a slow release dismisses only when the drag did not end above where it started and the release is below `dismissThreshold`, or below half the lowest non-zero snap point when that point is smaller than `dismissThreshold` (so a `'148px'` peek is not closed by a small or upward drag); `'any'` = the 2.6 rules exactly (below `dismissThreshold` or a fast downward flick dismisses from any snap point)
 - `modal?: boolean | 'trap-focus'` (default: `true`)
   - `true`: `aria-modal="true"`, focus capture/restoration, `Tab` trap, defaults `backdrop` & `lockScroll` to `true`
   - `'trap-focus'`: focus capture/restoration & `Tab` trap without `aria-modal` or default `backdrop` / `lockScroll`
@@ -56,7 +56,7 @@ npm install draggable-react-drawer
 - `dragHandle?: boolean` / `showHandle?: boolean` (default: `true`)
 - `backdrop?: boolean` (defaults to `modal === true`)
 - `lockScroll?: boolean` (defaults to `modal === true`)
-- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses; only applies when `0` is in `snapPoints`
+- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses (with `fastSwipeDismiss="lowest"`: lowered to half the lowest non-zero snap point when that is smaller; upward drags never dismiss); only applies when `0` is in `snapPoints`
 - `onBackdropClick?: () => void` — replaces the default close-on-backdrop-click
 - `closeOnBackdropClick?: boolean` (default: `true`)
 - `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only; ignored during IME composition

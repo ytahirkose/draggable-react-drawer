@@ -25,9 +25,9 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `children` | `ReactNode` | — | **Required.** Drawer content |
 | `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Edge from which the drawer slides in |
 | `verticalRatio` | `number` | `100` | Initial size percentage (`1`–`100`) when opened |
-| `snapPoints` | `SnapPointValue[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions (`0`–`1`) and/or fixed sizes as `'<n>px'` / `'<n>rem'` strings, any order. See [Snap point units](#snap-point-units-px--rem). Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
-| `activeSnapPoint` | `SnapPointValue \| null` | — | Controlled snap point (fraction or `px` / `rem` string). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
-| `defaultSnapPoint` | `SnapPointValue` | — | Uncontrolled initial snap point (fraction or `px` / `rem` string); takes precedence over `verticalRatio` |
+| `snapPoints` | `readonly SnapPointInput[]` | `[0, 0.25, 0.5, 0.75, 1]` | Viewport fractions (`0`–`1`) and/or fixed sizes as `'<n>px'` / `'<n>rem'` strings, any order. See [Snap point units](#snap-point-units-px--rem). Indices used by `snapTo` / `onSnapPointChange` refer to this array as passed. Include `0` to allow swipe-to-dismiss |
+| `activeSnapPoint` | `SnapPointInput \| null` | — | Controlled snap point (fraction or `px` / `rem` string). See [Controlled snap points](#controlled-snap-points-activesnappoint) |
+| `defaultSnapPoint` | `SnapPointInput` | — | Uncontrolled initial snap point (fraction or `px` / `rem` string); takes precedence over `verticalRatio` |
 | `fastSwipeDismiss` | `'lowest' \| 'any'` | `'lowest'` | What a fast flick does. `'lowest'`: move to the next snap point in the flick direction, dismiss only from the lowest non-zero one. `'any'`: 2.6 behaviour (a fast downward flick dismisses from any snap point). See [Fast flicks](#fast-flicks-fastswipedismiss) |
 | `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal dialog (`aria-modal="true"`, focus trap, default `backdrop` & `lockScroll`). `'trap-focus'`: focus capture/restoration and `Tab` trap only (no `aria-modal`, backdrop, or scroll lock unless overridden). `false`: non-modal panel |
 | `shouldScaleBackground` | `boolean` | `false` | Scale, translate, and round corners of `backgroundScaleTarget` (iOS-style, ref-counted inline-style snapshot/restore) |
@@ -38,7 +38,7 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `spring` | `boolean \| SpringConfig` | `false` | Enable velocity-preserving `requestAnimationFrame` spring physics (`{ stiffness, damping, mass }`) |
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
 | `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
-| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a slow drag release closes the drawer (fast flicks follow `fastSwipeDismiss`). **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
+| `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a slow drag release closes the drawer (fast flicks follow `fastSwipeDismiss`; with the default `'lowest'` it is lowered to half the lowest non-zero snap point when that is smaller, and upward drags never close). **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
 | `backdrop` | `boolean` | `modal === true` | Show backdrop overlay (`true` when `modal={true}`, `false` otherwise) |
 | `onBackdropClick` | `() => void` | — | Custom backdrop click handler |
 | `closeOnBackdropClick` | `boolean` | `true` | Close drawer when backdrop is clicked |
@@ -128,8 +128,8 @@ const [snap, setSnap] = useState(0.5);
 </Drawer>
 
 // With px / rem snap points, store the value as written (the callback's first argument is a fraction):
-const points: SnapPointValue[] = [0, '240px', 1];
-const [snap2, setSnap2] = useState<SnapPointValue>('240px');
+const points = [0, '240px', 1]; // plain arrays and `as const` arrays type-check (`readonly SnapPointInput[]`)
+const [snap2, setSnap2] = useState<SnapPointInput>('240px');
 <Drawer open={open} setOpen={setOpen} snapPoints={points} activeSnapPoint={snap2} onSnapPointChange={(_, i) => setSnap2(points[i])}>
   {children}
 </Drawer>
@@ -156,7 +156,7 @@ const [snap2, setSnap2] = useState<SnapPointValue>('240px');
 
 ## Fast flicks (`fastSwipeDismiss`)
 
-A release faster than 0.5 px/ms is a flick. With the default `fastSwipeDismiss="lowest"` a flick moves to the next snap point beyond the release position in the flick direction (up or down) and only dismisses when no non-zero snap point lies below — so a quick flick on a fully open `[0, 0.5, 1]` sheet stops at `0.5`. Slow releases settle on the nearest snap point, or dismiss below `dismissThreshold`. `fastSwipeDismiss="any"` restores the 2.6 behaviour: a fast downward flick dismisses from any snap point and upward flicks settle on the nearest point.
+A release faster than 0.5 px/ms is a flick. With the default `fastSwipeDismiss="lowest"` a flick moves to the next snap point beyond the release position in the flick direction (up or down) and only dismisses when no non-zero snap point lies below — so a quick flick on a fully open `[0, 0.5, 1]` sheet stops at `0.5`. Slow releases settle on the nearest snap point; a slow release dismisses only when the drag did not end above where it started and the release is below `dismissThreshold`, or below half the lowest non-zero snap point when that point is smaller than `dismissThreshold` (so a `'148px'` peek is not closed by a small or upward drag). `fastSwipeDismiss="any"` restores the 2.6 rules exactly: a release below `dismissThreshold` or a fast downward flick dismisses from any snap point; anything else settles on the nearest point.
 
 ## Dismissal, handle-only dragging & drag callbacks
 

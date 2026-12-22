@@ -10,6 +10,7 @@ import type {
   DrawerState,
   NestedDrawerContextValue,
   SnapPoint,
+  SnapPointInput,
   SnapPointValue,
   SpringConfig
 } from './types';
@@ -25,6 +26,7 @@ export type {
   DrawerState,
   NestedDrawerContextValue,
   SnapPoint,
+  SnapPointInput,
   SnapPointValue,
   SpringConfig
 };

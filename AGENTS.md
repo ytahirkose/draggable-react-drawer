@@ -10,7 +10,7 @@ Run inside `draggable-react-drawer/`:
 - `npm run lint` — ESLint across `src/` and `scripts/`
 - `npm test` — Jest unit & SSR tests (`jest-environment-jsdom`), including `docsDrift.test.ts`, which fails when a `DrawerProps` key is missing from `docs/GUIDE.md` / `llms.txt` or a version string is stale
 - `npm run test:dist` — Smoke-test built bundles (exports, `"use client"` banner, source-map offset, d.ts contents, gzip sizes); run after `npm run build`
-- `npm run build` — Build ESM (`dist/index.js`), CJS (`dist/index.cjs`), `.d.ts`, `.d.cts`, and sourcemaps via `tsup`
+- `npm run build` — Build ESM (`dist/index.js`), CJS (`dist/index.cjs`), `.d.ts` and `.d.cts` via `tsup` (no source maps in the published build; `npm run build:dev` adds them)
 - `npm pack --dry-run --json --cache /tmp/npm-cache` — Verify published tarball contents and size
 
 ## Architecture
@@ -24,10 +24,11 @@ Run inside `draggable-react-drawer/`:
 - `src/__tests__/Drawer.test.tsx` — Jest + Testing Library + SSR test suite
 - `src/__tests__/deepPass.test.tsx` — v2.6 regression tests (hydration, focus, IME Escape, `dismissible`, `handleOnly`, drag callbacks, scroll lock)
 - `src/__tests__/secondPass.test.tsx` — v2.7 regression tests (panel-scoped drag filters, StrictMode focus, snap index sync, background-scale queries, `unstyled`, `onOpenChangeComplete`, `fastSwipeDismiss`)
+- `src/__tests__/reviewFixes.test.tsx` — v2.7 review regressions (portaled children, px/rem hydration, release rules for both `fastSwipeDismiss` modes, rem cache, `<Activity>` focus restore, replaced background wrapper, snap point typing / warnings)
 - `src/__tests__/snapUnits.test.tsx` — `px` / `rem` snap points (resolution, clamping, resize, controlled, invalid values, SSR + hydration)
 - `scripts/smoke-dist.mjs` — dist smoke test (`npm run test:dist`)
 - CI (`.github/workflows/ci.yml`) runs Node 18/20/22/24 × React 18/19 (`engines` says `>=18`, so 18 must stay in the matrix) plus a package job (publint, attw, `npm audit --omit=dev`); `release.yml` is manual-dispatch only and dry-runs by default
-- `tsup.config.ts` — Bundler config; prepends `"use client";` at byte 0 of `dist/index.js` and `dist/index.cjs` after Rollup tree-shaking, shifts the source maps by one line and drops `sourcesContent`
+- `tsup.config.ts` — Bundler config; prepends `"use client";` at byte 0 of `dist/index.js` and `dist/index.cjs` after Rollup tree-shaking (and shifts dev-build source maps by one line)
 
 ## Non-Negotiable Invariants
 

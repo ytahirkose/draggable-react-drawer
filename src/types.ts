@@ -12,6 +12,12 @@ export type SnapPoint = number;
  * still fractions (clamped to `1`), not pixels.
  */
 export type SnapPointValue = number | `${number}px` | `${number}rem`;
+/**
+ * What the snap point props accept: a `SnapPointValue`, or any string so arrays declared
+ * outside JSX (`const snaps = [0, '148px', 1]`, typed `(string | number)[]`) type-check.
+ * Strings that are not `'<n>px'` / `'<n>rem'` are ignored at runtime (with a dev warning).
+ */
+export type SnapPointInput = SnapPointValue | (string & {});
 
 export interface NestedDrawerContextValue {
   /** Nesting depth of the enclosing drawer (0 for root drawers, 1 for first nested child, etc.) */
@@ -68,19 +74,19 @@ export interface DrawerProps {
    * always refer to this array as provided. Include `0` to enable swipe-to-dismiss.
    * @example snapPoints={[0, '148px', 0.5, 1]}
    */
-  snapPoints?: SnapPointValue[];
+  snapPoints?: readonly SnapPointInput[];
   /**
    * Controlled snap point (a fraction 0 to 1, or a `px` / `rem` string) matching an entry of
    * `snapPoints`. When a valid value is passed the drawer is fully controlled: drag releases and `snapTo` report the target via
    * `onSnapPointChange` and then settle onto whatever `activeSnapPoint` you render next
    * (snapping back if you keep the old value). `null`/`undefined` means uncontrolled.
    */
-  activeSnapPoint?: SnapPointValue | null;
+  activeSnapPoint?: SnapPointInput | null;
   /**
    * Uncontrolled initial snap point (a fraction 0 to 1, or a `px` / `rem` string); takes
    * precedence over `verticalRatio`
    */
-  defaultSnapPoint?: SnapPointValue;
+  defaultSnapPoint?: SnapPointInput;
   /**
    * Controls dialog modality:
    * - `true` (default): full modal dialog (`aria-modal="true"`, focus capture/restoration,
@@ -118,10 +124,13 @@ export interface DrawerProps {
    * What a fast flick toward the edge does (default: `'lowest'`):
    * - `'lowest'`: a flick moves to the next snap point beyond the release position in the
    *   flick direction (up or down) and only dismisses when no non-zero snap point lies below.
-   *   Matches vaul / Base UI.
-   * - `'any'`: 2.6 behaviour: a flick toward the edge dismisses from any snap point (when `0`
-   *   is a snap point), and upward flicks settle on the nearest snap point.
-   * A slow release below `dismissThreshold` dismisses in both modes.
+   *   A slow release dismisses only when the drag did not end above its start and the release
+   *   is below `dismissThreshold`, or below half the lowest non-zero snap point when that
+   *   point is smaller than `dismissThreshold` (a `'148px'` peek is not closed by a small or
+   *   upward drag). Similar to vaul / Base UI.
+   * - `'any'`: exactly the 2.6 rules: a release below `dismissThreshold` or a fast flick toward
+   *   the edge dismisses (when `0` is a snap point); anything else settles on the nearest
+   *   snap point.
    */
   fastSwipeDismiss?: DrawerFastSwipeDismiss;
   /**
@@ -166,7 +175,9 @@ export interface DrawerProps {
    */
   backgroundScaleTarget?: string;
   /**
-   * Fraction of viewport size below which dragging dismisses the drawer (default: 0.25).
+   * Fraction of viewport size below which a slow drag release dismisses the drawer
+   * (default: 0.25). With the default `fastSwipeDismiss="lowest"` it is lowered to half the
+   * lowest non-zero snap point when that point is smaller, and an upward drag never dismisses.
    * Only applies when `snapPoints` contains `0`; without a `0` snap point the drawer cannot
    * be dismissed by dragging (fast swipes and this threshold are ignored).
    */

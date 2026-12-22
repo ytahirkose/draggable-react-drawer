@@ -18,6 +18,7 @@ import type {
   DrawerProps,
   DrawerRef,
   NestedDrawerContextValue,
+  SnapPointInput,
   SnapPointValue,
   SpringConfig
 } from './types';
@@ -293,8 +294,8 @@ function clampFraction(value: number): number {
 
 /** The snap value that decides the open size: controlled, then default, else `null`. */
 function pickTargetSnapValue(
-  activeSnapPoint: SnapPointValue | null | undefined,
-  defaultSnapPoint: SnapPointValue | undefined
+  activeSnapPoint: SnapPointInput | null | undefined,
+  defaultSnapPoint: SnapPointInput | undefined
 ): SnapPointValue | null {
   if (isValidSnapValue(activeSnapPoint)) {
     return activeSnapPoint;
@@ -306,8 +307,8 @@ function pickTargetSnapValue(
 }
 
 function resolveTargetRatio(
-  activeSnapPoint: SnapPointValue | null | undefined,
-  defaultSnapPoint: SnapPointValue | undefined,
+  activeSnapPoint: SnapPointInput | null | undefined,
+  defaultSnapPoint: SnapPointInput | undefined,
   verticalRatio: number,
   viewport: number,
   getRem: () => number
@@ -426,8 +427,8 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 }
 
 /**
- * `target.closest(selector)`, but only when the match lies inside `boundary` (the panel).
- * Ancestors outside the panel (for example an inline drawer rendered inside a link or a
+ * `target.closest(selector)`, ignoring matches that are ancestors of `boundary` (the panel).
+ * Ancestors of the panel (for example an inline drawer rendered inside a link or a
  * `[data-no-drag]` region of a parent drawer) must not change how this drawer drags.
  */
 function closestWithin(
@@ -439,7 +440,9 @@ function closestWithin(
     return null;
   }
   const match = target.closest(selector);
-  if (!match || (boundary && !boundary.contains(match))) {
+  // Skip only matches that wrap the panel itself. Matches outside the panel DOM that do not
+  // contain it are React children portaled out of the panel (popovers, selects) and still count.
+  if (!match || (boundary && match !== boundary && match.contains(boundary))) {
     return null;
   }
   return match;
@@ -786,7 +789,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const activeSnapRawRef = useRef<SnapPointValue | null>(
       pickTargetSnapValue(activeSnapPoint, defaultSnapPoint)
     );
-    const prevActiveSnapRef = useRef<SnapPointValue | null | undefined>(activeSnapPoint);
+    const prevActiveSnapRef = useRef<SnapPointInput | null | undefined>(activeSnapPoint);
     // Controlled mode: a valid `activeSnapPoint` (number or px/rem string) owns the resting snap point.
     const isSnapControlled = isValidSnapValue(activeSnapPoint);
     const isSnapControlledRef = useRef(isSnapControlled);
@@ -880,6 +883,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       [snapKey]
     );
     const snapCacheRef = useRef<{ key: string; viewport: number; entries: SnapEntry[] } | null>(null);
+    // Cleared on resize so `rem` entries follow root font-size changes (fluid typography, user
+    // font settings) even when the drawer's axis size stays the same.
+    const invalidateSnapCache = useCallback(() => {
+      snapCacheRef.current = null;
+    }, []);
     /**
      * Snap entries resolved for `viewport` (default: the current viewport). Arrays with px / rem
      * values are cached per viewport size, so drag frames never re-read computed styles.
@@ -905,6 +913,28 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const [activeSnapIndex, setActiveSnapIndex] = useState<number | null>(() =>
       findSnapIndex(getSnapEntries(), activeSnapRawRef.current, initialRatio)
     );
+    // Dev-only: name snap point values the runtime ignores (e.g. '-10px', '1e2px', '50%', NaN)
+    const warnedSnapKeyRef = useRef<string | null>(null);
+    useEffect(() => {
+      if (!isDevEnvironment()) {
+        return;
+      }
+      const values: unknown[] = Array.isArray(snapPointsRef.current) ? [...snapPointsRef.current] : [];
+      if (activeSnapPoint !== null && activeSnapPoint !== undefined) values.push(activeSnapPoint);
+      if (defaultSnapPoint !== undefined) values.push(defaultSnapPoint);
+      const invalid = values.filter((v) => !isValidSnapValue(v));
+      const key = `${snapKey}#${String(activeSnapPoint)}#${String(defaultSnapPoint)}`;
+      if (invalid.length === 0 || warnedSnapKeyRef.current === key) {
+        return;
+      }
+      warnedSnapKeyRef.current = key;
+      console.warn(
+        `[draggable-react-drawer] Ignoring invalid snap point value(s): ${invalid
+          .map((v) => (typeof v === 'string' ? JSON.stringify(v) : String(v)))
+          .join(', ')}. Use fractions (0 to 1) or '<n>px' / '<n>rem' strings with a plain non-negative number.`
+      );
+    }, [snapKey, activeSnapPoint, defaultSnapPoint]);
+
     // Keep `data-snap-index` / `activeSnapIndex` in sync when `snapPoints` change while open
     // (the drawer keeps its size; only the index mapping is recomputed).
     const prevSnapKeyRef = useRef(snapKey);
@@ -1274,12 +1304,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         setActiveSnapIndex(
           findSnapIndex(getSnapEntriesRef.current(openViewport), targetRaw, targetRatio)
         );
-        const target = Math.round(openViewport * targetRatio);
         const applyOpenTarget = () => {
           openRafRef.current = null;
           if (!openRef.current) {
             return;
           }
+          // Read the ratio now: a controlled `activeSnapPoint` change in the meantime updates it
+          const target = Math.round(getViewportSize(position) * activeRatioRef.current);
           const springOpen = canAnimateWithSpring();
           if (!springOpen && openCompletePendingRef.current) {
             clearOpenCompleteTimer();
@@ -1369,16 +1400,29 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (springRafRef.current === null && currentSizeRef.current === target) {
           return;
         }
-        // A controlled snap change takes over any opening animation still in flight
-        flushOpenComplete();
-        if (canAnimateWithSpring()) {
-          startSpringAnimation(target, velocity);
+        // Opened and re-targeted in the same commit: this effect takes over the opening
+        // animation (still unstarted), so `onOpenChangeComplete(true)` waits for it to settle.
+        const takesOverOpen = openRafRef.current !== null;
+        if (takesOverOpen) {
+          cancelOpenRaf();
         } else {
+          // A controlled snap change takes over any opening animation still in flight
+          flushOpenComplete();
+        }
+        if (canAnimateWithSpring()) {
+          startSpringAnimation(target, velocity, takesOverOpen ? flushOpenComplete : undefined);
+        } else {
+          if (takesOverOpen && openCompletePendingRef.current) {
+            clearOpenCompleteTimer();
+            openCompleteTimerRef.current = setTimeout(flushOpenComplete, effectiveDurationRef.current);
+          }
           updateSize(target);
         }
       }
     }, [
       flushOpenComplete,
+      cancelOpenRaf,
+      clearOpenCompleteTimer,
       activeSnapPoint,
       snapSettleRequest,
       open,
@@ -1444,7 +1488,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       // Outside a drag the request only depends on these values; skip spring/resize frames
       // that change nothing (they would re-query the DOM and rewrite identical styles).
       const requestKey = `${backgroundScaleTarget}|${effectiveDuration}|${isDragging}|${progress}`;
-      if (!isDragging && lastScaleRequestKeyRef.current === requestKey && scaledTargetsRef.current.length > 0) {
+      // A replaced wrapper (keyed remount, route transition) is picked up on the next frame.
+      if (
+        !isDragging &&
+        lastScaleRequestKeyRef.current === requestKey &&
+        scaledTargetsRef.current.length > 0 &&
+        scaledTargetsRef.current.every((el) => el.isConnected)
+      ) {
         return;
       }
       lastScaleRequestKeyRef.current = requestKey;
@@ -1514,23 +1564,41 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
     }, [open, shouldRender, shouldTrapFocus]);
 
-    // Restore focus if the drawer is unmounted while still open. StrictMode's simulated
-    // unmount/remount runs this cleanup while the panel is still in the DOM; restoring then
-    // would steal focus from an `autoFocus` child, so only restore once the panel is gone.
+    // Restore focus if the drawer is unmounted (or its effects are torn down, e.g. React
+    // `<Activity mode="hidden">`) while still open. StrictMode's simulated unmount/remount runs
+    // this cleanup and the setup again synchronously with the panel still in the DOM; restoring
+    // then would steal focus from an `autoFocus` child, so a connected panel defers the restore
+    // to a microtask that is skipped when the effect has been set up again.
+    const restoreEffectAliveRef = useRef(false);
     useEffect(() => {
-      return () => {
-        const focusedPanel = focusedPanelRef.current;
-        if (focusedPanel && focusedPanel.isConnected) {
+      restoreEffectAliveRef.current = true;
+      const restore = () => {
+        if (!wasFocusedOnOpenRef.current) {
           return;
         }
-        if (wasFocusedOnOpenRef.current) {
-          wasFocusedOnOpenRef.current = false;
-          const toRestore = previousActiveElementRef.current;
-          previousActiveElementRef.current = null;
-          if (toRestore && toRestore.isConnected) {
-            toRestore.focus?.();
-          }
+        wasFocusedOnOpenRef.current = false;
+        const toRestore = previousActiveElementRef.current;
+        previousActiveElementRef.current = null;
+        if (toRestore && toRestore.isConnected) {
+          toRestore.focus?.();
         }
+      };
+      return () => {
+        restoreEffectAliveRef.current = false;
+        const focusedPanel = focusedPanelRef.current;
+        if (!focusedPanel || !focusedPanel.isConnected) {
+          restore();
+          return;
+        }
+        const later =
+          typeof queueMicrotask === 'function'
+            ? queueMicrotask
+            : (fn: () => void) => void Promise.resolve().then(fn);
+        later(() => {
+          if (!restoreEffectAliveRef.current) {
+            restore();
+          }
+        });
       };
     }, []);
 
@@ -1606,12 +1674,18 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           return;
         }
         const viewport = getViewportSize(position);
+        invalidateSnapCache();
         const raw = activeSnapRawRef.current;
         if (typeof raw === 'string') {
           const ratio = resolveSnapFraction(raw, viewport, createRemGetter());
           if (ratio !== null) {
             activeRatioRef.current = ratio;
           }
+        } else if (raw === null) {
+          // Free size (verticalRatio / setHeight): px / rem points may have moved onto or off it
+          setActiveSnapIndex(
+            findSnapIndexForValue(getSnapEntriesRef.current(viewport), activeRatioRef.current)
+          );
         }
         updateSize(Math.round(viewport * activeRatioRef.current));
       };
@@ -1632,7 +1706,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         window.removeEventListener('resize', handleResize);
         window.visualViewport?.removeEventListener('resize', handleResize);
       };
-    }, [keyboardAware, open, position, updateSize]);
+    }, [keyboardAware, open, position, updateSize, invalidateSnapCache]);
 
     const finishDrag = useCallback(() => {
       const state = dragStateRef.current;
@@ -1701,10 +1775,24 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           flickTarget = candidates[candidates.length - 1];
         }
       }
-      const shouldDismiss =
-        hasZeroSnap &&
-        !isFlickUp &&
-        (ratio <= effectiveDismissThreshold || (isFlickDown && flickTarget === null));
+      let shouldDismiss: boolean;
+      if (!sequential) {
+        // 'any' (2.6): below the threshold or any fast downward flick dismisses
+        shouldDismiss = hasZeroSnap && (ratio <= effectiveDismissThreshold || isFlickDown);
+      } else if (isFlickUp) {
+        shouldDismiss = false;
+      } else if (isFlickDown) {
+        shouldDismiss = hasZeroSnap && flickTarget === null;
+      } else {
+        // Slow release: only a downward drag can dismiss, and a small peek (lowest non-zero snap
+        // point below `dismissThreshold`, e.g. '148px') needs the release below half its size.
+        const lowestNonZero = nonZeroSnaps.length > 0 ? nonZeroSnaps[0] : 0;
+        const slowThreshold =
+          lowestNonZero > 0 && lowestNonZero < effectiveDismissThreshold
+            ? lowestNonZero / 2
+            : effectiveDismissThreshold;
+        shouldDismiss = hasZeroSnap && finalSize <= state.startSize && ratio <= slowThreshold;
+      }
       if (shouldDismiss) {
         const zeroEntry = entryOf(0);
         const zeroIdx = zeroEntry ? zeroEntry.index : -1;
@@ -1796,6 +1884,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         cancelOpenRaf();
         flushOpenComplete();
         stopSpringAnimation();
+        // Re-read the root font size once per gesture (rem snap points), never per frame
+        invalidateSnapCache();
 
         const coord = isHorizontal ? clientX : clientY;
         const initialSize = currentSizeRef.current;
@@ -1829,7 +1919,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           setIsDragging(true);
         }
       },
-      [draggable, isHorizontal, nestedScroll, cancelOpenRaf, flushOpenComplete, stopSpringAnimation]
+      [
+        draggable,
+        isHorizontal,
+        nestedScroll,
+        cancelOpenRaf,
+        flushOpenComplete,
+        stopSpringAnimation,
+        invalidateSnapCache
+      ]
     );
 
     const moveDrag = useCallback(
@@ -2012,8 +2110,23 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const dataState = open ? 'open' : 'closed';
     const dataDragging = isDragging ? 'true' : 'false';
     // While hydrating, resolve px / rem snap points against the same fallback viewport and
-    // root font size as the server so `data-expanded` matches the server markup.
-    const renderSnapEntries = getSnapEntries(isHydrated ? undefined : DEFAULT_SSR_VIEWPORT);
+    // root font size as the server (800px, 16px) so `data-expanded` and `data-snap-index`
+    // match the server markup; the next render uses the measured values.
+    // (`staticSnapEntries` is built with exactly those fallback values.)
+    const renderSnapEntries = isHydrated ? getSnapEntries() : staticSnapEntries;
+    const renderedSnapIndex = isHydrated
+      ? activeSnapIndex
+      : findSnapIndex(
+          staticSnapEntries,
+          pickTargetSnapValue(activeSnapPoint, defaultSnapPoint),
+          resolveTargetRatio(
+            activeSnapPoint,
+            defaultSnapPoint,
+            verticalRatio,
+            DEFAULT_SSR_VIEWPORT,
+            () => DEFAULT_ROOT_FONT_SIZE
+          )
+        );
     const maxNonZeroSnap = renderSnapEntries[renderSnapEntries.length - 1]?.value ?? 1;
     const expandedRatio = !isHydrated
       ? open
@@ -2134,7 +2247,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           data-dragging={dataDragging}
           data-expanded={isExpanded ? 'true' : 'false'}
           data-position={position}
-          data-snap-index={activeSnapIndex !== null ? String(activeSnapIndex) : undefined}
+          data-snap-index={renderedSnapIndex !== null ? String(renderedSnapIndex) : undefined}
           data-nested-open={hasNestedOpen ? 'true' : 'false'}
           tabIndex={-1}
           onMouseDown={(e) => {
