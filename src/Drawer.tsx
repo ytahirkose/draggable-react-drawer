@@ -430,10 +430,14 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
  */
 function isRendered(el: HTMLElement, container: HTMLElement): boolean {
   const withCheck = el as HTMLElement & {
-    checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean;
+    checkVisibility?: (options?: {
+      visibilityProperty?: boolean;
+      checkVisibilityCSS?: boolean;
+    }) => boolean;
   };
   if (typeof withCheck.checkVisibility === 'function') {
-    return withCheck.checkVisibility({ visibilityProperty: true });
+    // `checkVisibilityCSS` is the older name of `visibilityProperty` (Chrome < 121, Firefox < 122)
+    return withCheck.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
   }
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
     return true;
@@ -1630,7 +1634,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           opener.isConnected &&
           !panel.contains(opener)
         ) {
-          opener.focus?.();
+          // The page may have scrolled while the non-modal drawer was open: do not jump back
+          opener.focus?.({ preventScroll: true });
         }
       }
     }, [open, shouldRender, shouldTrapFocus]);

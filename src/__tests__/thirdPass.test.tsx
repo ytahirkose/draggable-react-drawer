@@ -120,6 +120,47 @@ describe('v2.7.1 regression tests', () => {
     });
   });
 
+  describe('hostile shared state', () => {
+    const KEY = Symbol.for('draggable-react-drawer.shared-state.v1');
+    const holder = globalThis as unknown as Record<symbol, unknown>;
+
+    function withSharedValue(value: unknown, run: () => void) {
+      const saved = Object.getOwnPropertyDescriptor(holder, KEY);
+      delete holder[KEY];
+      Object.defineProperty(holder, KEY, { value, configurable: true });
+      try {
+        run();
+      } finally {
+        delete holder[KEY];
+        if (saved) Object.defineProperty(holder, KEY, saved);
+      }
+    }
+
+    it('falls back to per-copy state when the shared object is frozen', () => {
+      const frozen = Object.freeze({
+        nextId: 0,
+        scrollLock: Object.freeze({ count: 0, savedOverflow: null, savedPaddingRight: null }),
+        openDrawers: Object.freeze([]),
+        scaledElements: new Map()
+      });
+      withSharedValue(frozen, () => {
+        const Copy = loadSecondCopy();
+        const setOpen = jest.fn();
+        const { unmount } = render(
+          <Copy open setOpen={setOpen} aria-label="Frozen">
+            <p>x</p>
+          </Copy>
+        );
+        flush();
+        expect(document.body.style.overflow).toBe('hidden');
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(setOpen).toHaveBeenCalledWith(false);
+        unmount();
+        expect(document.body.style.overflow).toBe('');
+      });
+    });
+  });
+
   describe('focus trap ignores tabbables that are not rendered', () => {
     function renderTrap() {
       const utils = render(
@@ -190,6 +231,20 @@ describe('v2.7.1 regression tests', () => {
       screen.getByText('inside').focus();
       rerender(<App open={false} />);
       expect(document.activeElement).toBe(screen.getByText('opener'));
+    });
+
+    it('return focus without scrolling the page to the opener', () => {
+      const { rerender } = render(<App open={false} />);
+      const opener = screen.getByText('opener');
+      opener.focus();
+      rerender(<App open />);
+      flush();
+      screen.getByText('inside').focus();
+      const focusSpy = jest.spyOn(opener, 'focus');
+      rerender(<App open={false} />);
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+      focusSpy.mockRestore();
     });
 
     it('do not move focus when it is outside the panel on close', () => {

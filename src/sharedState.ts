@@ -45,7 +45,11 @@ function isSharedState(value: unknown): value is SharedDrawerState {
     v.scrollLock !== null &&
     typeof v.scrollLock.count === 'number' &&
     Array.isArray(v.openDrawers) &&
-    v.scaledElements instanceof Map
+    v.scaledElements instanceof Map &&
+    // Frozen / sealed objects (e.g. SES `harden`) would make the writes below throw in render
+    Object.isExtensible(v) &&
+    Object.isExtensible(v.scrollLock) &&
+    Object.isExtensible(v.openDrawers)
   );
 }
 
@@ -59,27 +63,37 @@ function createState(): SharedDrawerState {
 }
 
 let localFallback: SharedDrawerState | null = null;
+/** Set once the page-wide object turned out to be unusable; this copy then stays local. */
+let useLocalState = false;
 
-/** The shared state object (created on first use; a local object if `globalThis` is unusable). */
+/**
+ * The shared state object, created on first use. Falls back to a module-local object (and
+ * stays on it) when the global is frozen / non-extensible / proxied, or when the value under
+ * the key is foreign or frozen, so rendering never throws because of the global.
+ */
 export function getSharedState(): SharedDrawerState {
-  try {
-    const holder = globalThis as unknown as Record<symbol, unknown>;
-    const existing = holder[SHARED_STATE_KEY];
-    if (isSharedState(existing)) {
-      return existing;
+  if (!useLocalState) {
+    try {
+      const holder = globalThis as unknown as Record<symbol, unknown>;
+      const existing = holder[SHARED_STATE_KEY];
+      if (existing === undefined) {
+        if (Object.isExtensible(holder)) {
+          const created = createState();
+          Object.defineProperty(holder, SHARED_STATE_KEY, {
+            value: created,
+            configurable: true,
+            enumerable: false,
+            writable: false
+          });
+          return created;
+        }
+      } else if (isSharedState(existing)) {
+        return existing;
+      }
+    } catch {
+      // Proxied / hardened global: use a module-local object below
     }
-    if (existing === undefined) {
-      const created = createState();
-      Object.defineProperty(holder, SHARED_STATE_KEY, {
-        value: created,
-        configurable: true,
-        enumerable: false,
-        writable: false
-      });
-      return created;
-    }
-  } catch {
-    // Frozen / proxied global: fall through to a module-local object
+    useLocalState = true;
   }
   if (localFallback === null) {
     localFallback = createState();
