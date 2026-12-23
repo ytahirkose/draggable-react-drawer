@@ -178,6 +178,8 @@ A release faster than 0.5 px/ms is a flick. With the default `fastSwipeDismiss="
 
 - `onDragStart` / `onDragEnd` fire only for gestures where the pointer moved (a tap on the handle fires neither).
 - `onDragEnd` runs before the drawer settles; `onSnapPointChange` still fires when it settles.
+- If the drawer is closed while a drag is in progress (`open={false}`, `Escape`, `ref.close()`), the gesture ends there: `onDragEnd` fires once with `dismissed: true` and `velocity: 0`, and `onSnapPointChange` does not fire for it.
+- Touch drags follow the finger that started them; a second finger neither restarts nor takes over the gesture, and lifting the starting finger ends it.
 - With `dismissible={false}` the drawer is still closed by your own code: `open={false}`, `ref.close()`, or `snapTo(<index of 0>)`.
 
 ## Recipe: AI assistant / streaming chat sheet

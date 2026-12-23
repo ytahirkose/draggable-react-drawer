@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.7.1] - 2026-12-22
+## [2.7.2] - 2026-12-23
+
+### Fixed
+- **Closing the drawer during a drag left the gesture running.** When the drawer was closed while a drag was in progress (`open={false}` from your code, `Escape`, `ref.close()`), later pointer moves kept resizing the closing (`aria-hidden`) panel, the release reported `onSnapPointChange` / `onDragEnd` with a snap point for a closed drawer, and the next open started from the size the aborted drag left behind instead of animating from 0. The gesture now ends when the drawer closes, without snapping. `onDragEnd` still fires once for a gesture that moved (`dismissed: true`, `velocity: 0`), so `onDragStart` / `onDragEnd` stay paired.
+- **Multi-touch: the sheet jumped to a second finger.** Touch drags followed `touches[0]`, so with a second finger down, lifting the first one moved the sheet by the distance between the two fingers. Touch drags now follow the finger that started them (`Touch.identifier`) and end when that finger lifts; a second finger no longer restarts the gesture.
+
+### Maintenance
+- Dev dependencies, superseding the Dependabot PRs: `eslint` 10.15.0 with `@eslint/js` 10.0.1, `globals` 17.14.0, `@testing-library/jest-dom` 8.0.0, `tsup` 9.0.0 (every resolved version at least 7 days old). `dist/index.js` / `dist/index.cjs` are byte-identical to the 2.7.1 build; the declaration files list the type-only exports in a separate `export type { … }` statement (same names).
+- tsup 9 needs Node ≥ 22.18 to build: the Node 18 and 20 CI legs (still covered by `engines`) run type-check, lint and the tests on their own Node, build with Node 24 and smoke-test the bundles on their own Node. The package itself still supports Node ≥ 18 (`engines` unchanged).
+- Dependabot ignores TypeScript ≥ 7 (no JavaScript API yet for ts-jest, typescript-eslint and tsup's declaration build) and groups ESLint majors with `@eslint/js`.
+- `SECURITY.md`: 2.7.1 was published manually and has no provenance attestation; the CHANGELOG date of 2.7.1 is corrected to its publish date.
+
+## [2.7.1] - 2026-12-23
 
 ### Fixed
 - **Two copies of the library on one page left the page unscrollable.** With the ESM and CJS builds both loaded (dual-package hazard) or two installed versions, each copy kept its own scroll-lock count: closing the drawers in open order unlocked the body while one was still open and finally restored `overflow: hidden`. The same snapshot problem left the background wrapper scaled, and one `Escape` closed one drawer of each copy. The lock count, open-drawer stack, drawer ids and background-scale registry now live in one page-wide object (`globalThis[Symbol.for('draggable-react-drawer.shared-state.v1')]`) shared by every copy from this version on.
