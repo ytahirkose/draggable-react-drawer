@@ -70,6 +70,42 @@ interface DragGestureState {
   velocityPxPerMs: number;
   hasMoved: boolean;
   scrollableAncestors: HTMLElement[];
+  /** `Touch.identifier` of the finger that started a touch gesture (`null`: not known) */
+  touchId: number | null;
+}
+
+interface TouchPoint {
+  identifier: number;
+  clientX: number;
+  clientY: number;
+}
+
+/** The finger to follow in a touch list: the tracked one, or the first when none is tracked */
+function findTrackedTouch(
+  list: ArrayLike<TouchPoint> | undefined | null,
+  touchId: number | null
+): TouchPoint | null {
+  if (!list || list.length === 0) {
+    return null;
+  }
+  if (touchId === null) {
+    return list[0] ?? null;
+  }
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.identifier === touchId) {
+      return list[i];
+    }
+  }
+  return null;
+}
+
+/** The finger that started a touch: the newly added one, else the first current touch */
+function getStartingTouch(event: React.TouchEvent): { touch: TouchPoint; id: number | null } | null {
+  const touch = event.changedTouches?.[0] ?? event.touches[0];
+  if (!touch) {
+    return null;
+  }
+  return { touch, id: typeof touch.identifier === 'number' ? touch.identifier : null };
 }
 
 type OpenDrawerEntry = SharedOpenDrawerEntry;
@@ -879,7 +915,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       lastSampleSize: 0,
       velocityPxPerMs: 0,
       hasMoved: false,
-      scrollableAncestors: []
+      scrollableAncestors: [],
+      touchId: null
     });
 
     const isHorizontal = position === 'left' || position === 'right';
@@ -1324,6 +1361,43 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         snapTo
       ]
     );
+
+    const isTouchGestureActive = () => {
+      const state = dragStateRef.current;
+      return state.phase !== 'idle' && state.source === 'touch';
+    };
+
+    // Closed (prop, Escape, backdrop, `close()`) while a gesture is in progress: end the gesture
+    // without snapping, so later pointer moves cannot resize the closing panel and the release
+    // does not report a snap point for a closed drawer. `onDragEnd` still pairs with
+    // `onDragStart` (reported as a dismissal).
+    useEffect(() => {
+      if (open) {
+        return;
+      }
+      const state = dragStateRef.current;
+      if (state.phase === 'idle') {
+        return;
+      }
+      const moved = state.phase === 'dragging' && state.hasMoved;
+      const size = state.latestSize;
+      state.phase = 'idle';
+      state.activeMoveChannel = null;
+      state.scrollableAncestors = [];
+      state.touchId = null;
+      setIsTracking(false);
+      setIsDragging(false);
+      if (moved) {
+        const zeroEntry = getSnapEntriesRef.current().find((entry) => entry.value === 0);
+        onDragEndRef.current?.({
+          size,
+          velocity: 0,
+          snapPoint: 0,
+          snapIndex: zeroEntry ? zeroEntry.index : -1,
+          dismissed: true
+        });
+      }
+    }, [open]);
 
     // Handle open/close lifecycle & exit animation
     useEffect(() => {
@@ -1964,7 +2038,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         clientY: number,
         target: EventTarget | null,
         fromHandle: boolean,
-        source: GestureSource
+        source: GestureSource,
+        touchId: number | null = null
       ) => {
         if (!draggable || hasNestedOpenRef.current) return;
         cancelOpenRaf();
@@ -1997,7 +2072,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           lastSampleSize: initialSize,
           velocityPxPerMs: 0,
           hasMoved: false,
-          scrollableAncestors: ancestors
+          scrollableAncestors: ancestors,
+          touchId: source === 'touch' ? touchId : null
         };
 
         setIsTracking(true);
@@ -2098,9 +2174,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const onPointerMove = (e: PointerEvent) =>
         moveDragRef.current(e.clientX, e.clientY, 'pointer');
       const onMouseMove = (e: MouseEvent) => moveDragRef.current(e.clientX, e.clientY, 'mouse');
+      // Follow the finger that started the gesture: another finger landing on or lifting off the
+      // screen must not make the sheet jump to that finger's position.
       const onTouchMove = (e: TouchEvent) => {
-        if (e.touches[0]) {
-          moveDragRef.current(e.touches[0].clientX, e.touches[0].clientY, 'touch', e);
+        const touch = findTrackedTouch(e.touches, dragStateRef.current.touchId);
+        if (touch) {
+          moveDragRef.current(touch.clientX, touch.clientY, 'touch', e);
         }
       };
       // Mouse/pointer end events never end a touch gesture (e.g. `pointercancel` fired
@@ -2110,7 +2189,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       };
       const onTouchEnd = (e: TouchEvent) => {
         if (dragStateRef.current.source !== 'touch') return;
-        if (e.type === 'touchend' && e.touches && e.touches.length > 0) return;
+        if (e.type === 'touchend' && e.touches && e.touches.length > 0) {
+          // Another finger lifted: keep going while the tracked finger is still down
+          const touchId = dragStateRef.current.touchId;
+          if (touchId === null || findTrackedTouch(e.touches, touchId)) return;
+        }
         finishDragRef.current();
       };
       const onVisibilityChange = () => {
@@ -2253,8 +2336,11 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         }}
         onTouchStart={(e) => {
           if (isNested) e.stopPropagation();
-          if (e.touches[0]) {
-            beginGesture(e.touches[0].clientX, e.touches[0].clientY, e.target, true, 'touch');
+          // A second finger does not restart a touch gesture that is already in progress
+          if (isTouchGestureActive()) return;
+          const start = getStartingTouch(e);
+          if (start) {
+            beginGesture(start.touch.clientX, start.touch.clientY, e.target, true, 'touch', start.id);
           }
         }}
         style={{
@@ -2354,7 +2440,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           }}
           onTouchStart={(e) => {
             if (isNested) e.stopPropagation();
-            if (!draggable || hasNestedOpenRef.current || !e.touches[0]) return;
+            if (!draggable || hasNestedOpenRef.current || isTouchGestureActive()) return;
+            const start = getStartingTouch(e);
+            if (!start) return;
             if (
               handleRef.current &&
               e.target instanceof Node &&
@@ -2367,11 +2455,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
               return;
             }
             beginGesture(
-              e.touches[0].clientX,
-              e.touches[0].clientY,
+              start.touch.clientX,
+              start.touch.clientY,
               e.target,
               customHandle,
-              'touch'
+              'touch',
+              start.id
             );
           }}
           className={`draggable-react-drawer ${className}`.trim()}
