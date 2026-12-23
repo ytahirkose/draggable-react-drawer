@@ -45,7 +45,7 @@ npm run test:watch
 npm test -- --coverage
 ```
 
-CI runs the suite on Node 18, 20, 22 and 24 with React 18 and 19, so avoid Node-version-specific test tricks (for example, restore mocked `window` globals by deleting them rather than redefining them as `undefined`). Wrap new focus or effect tests in `<React.StrictMode>` too: development double-mounts are a common source of regressions. `npm test` also runs a docs-drift check, so document new props in `docs/GUIDE.md` and `llms.txt`.
+CI runs the suite on Node 18, 20, 22, 24 and 26 with React 18 and 19 (local development and `npm run build` need Node >= 22.18 because of tsup 9), so avoid Node-version-specific test tricks (for example, restore mocked `window` globals by deleting them rather than redefining them as `undefined`). Wrap new focus or effect tests in `<React.StrictMode>` too: development double-mounts are a common source of regressions. `npm test` also runs a docs-drift check, so document new props in `docs/GUIDE.md` and `llms.txt`.
 
 ## 📝 Code Style
 
