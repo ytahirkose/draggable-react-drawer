@@ -29,6 +29,6 @@ We aim to acknowledge reports within 72 hours and ship verified fixes promptly.
 
 ## Releases and supply chain
 
-- Releases are published only by `.github/workflows/release.yml` from the protected `npm-publish` environment, with npm trusted publishing (OIDC) and provenance: check `npm view draggable-react-drawer --json` / the npm page for the provenance attestation linking each version to its commit and workflow run.
-- The published tarball is the one built and tested by the credential-free `verify` job; `npm publish` runs with `--ignore-scripts`.
+- From 2.7.1 on, for releases published via `.github/workflows/release.yml`: they come from the protected `npm-publish` environment with npm trusted publishing (OIDC) and provenance (2.7.0 and earlier were published manually and carry no provenance). Check `npm view draggable-react-drawer --json` / the npm page for the provenance attestation linking each version to its commit and workflow run.
+- For those releases, the published tarball is the one built and tested by the credential-free `verify` job; `npm publish` runs with `--ignore-scripts`.
 - GitHub Actions are pinned by commit SHA; Dependabot (with a release-age cooldown) proposes updates for npm dev dependencies and actions.
