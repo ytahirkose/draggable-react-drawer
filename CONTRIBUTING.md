@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Draggable React Drawer! This docu
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
+- Node.js 22.18 or higher for development (tsup 9, ESLint 10 and jest-dom 8 need it). The published package itself supports Node >= 18 (`engines`).
 - npm or yarn
 - Git
 
@@ -45,7 +45,7 @@ npm run test:watch
 npm test -- --coverage
 ```
 
-CI runs the suite on Node 18, 20, 22, 24 and 26 with React 18 and 19 (local development and `npm run build` need Node >= 22.18 because of tsup 9), so avoid Node-version-specific test tricks (for example, restore mocked `window` globals by deleting them rather than redefining them as `undefined`). Wrap new focus or effect tests in `<React.StrictMode>` too: development double-mounts are a common source of regressions. `npm test` also runs a docs-drift check, so document new props in `docs/GUIDE.md` and `llms.txt`.
+CI runs the full suite (type-check, lint, tests, build, dist smoke test, SSR of the bundles) on Node 22, 24 and 26 with React 18 and 19; on Node 18 and 20 it runs only type-check plus the dist smoke test, SSR and pack check of bundles built with Node 24, because the dev toolchain no longer supports them. Avoid Node-version-specific test tricks (for example, restore mocked `window` globals by deleting them rather than redefining them as `undefined`). Wrap new focus or effect tests in `<React.StrictMode>` too: development double-mounts are a common source of regressions. `npm test` also runs a docs-drift check, so document new props in `docs/GUIDE.md` and `llms.txt`.
 
 ## 📝 Code Style
 
@@ -101,7 +101,7 @@ Each release:
 
 The `verify` job builds and packs the tarball without any credentials, refuses a commit that is not on `origin/main` (for `main` and tag runs), and ends the run successfully without publishing when the version is already on npm. The `publish` job only downloads that tarball and runs `npm publish <tgz> --ignore-scripts --provenance`, so no project dependency or lifecycle script runs with publish rights.
 
-Supported Node.js lines (December 2026): 22, 24 and 26 are tested as supported; 18 and 20 are end-of-life upstream but stay in CI because `engines` is `>=18` (narrowing it would be a breaking change for a major release).
+Supported Node.js lines (December 2026): 22, 24 and 26 are tested as supported (full suite). 18 and 20 are end-of-life upstream; because `engines` is `>=18` (narrowing it would be a breaking change for a major release), CI still loads and server-renders the published bundles on them, but the test suite and linters do not run there.
 
 ## 🐛 Bug Reports
 

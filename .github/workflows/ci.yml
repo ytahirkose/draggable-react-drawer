@@ -22,9 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22, 24 and 26 are the supported Node lines (Dec 2026). 18 and 20 are end-of-life but
-        # still inside `engines` (>=18), so they keep running the suite until a major release
-        # (their dist bundles are built with Node 24, see "Setup Node.js 24" below).
+        # 22, 24 and 26 are the supported Node lines (Dec 2026) and run the full suite. 18 and 20
+        # are end-of-life but still inside `engines` (>=18): they only run tools whose own engines
+        # include them (type-check), then smoke-test and server-render the bundles built with
+        # Node 24. ESLint 10 (^20.19), jest-dom 8 (>=22) and tsup 9 (^22.18) do not run there.
         node-version: [18, 20, 22, 24, 26]
         react-version: [18, 19]
 
@@ -53,9 +54,11 @@ jobs:
         run: npm run type-check
 
       - name: Run linter
+        if: matrix.node-version >= 22
         run: npm run lint
 
       - name: Run tests
+        if: matrix.node-version >= 22
         run: npm test
 
       # tsup 9 needs Node >= 22.18: on the end-of-life 18/20 legs the bundles are built with
@@ -79,6 +82,22 @@ jobs:
 
       - name: Smoke-test dist bundles
         run: npm run test:dist
+
+      - name: Server-render dist bundles (ESM and CJS)
+        run: |
+          node --input-type=module -e '
+            import { createRequire } from "node:module";
+            import React from "react";
+            import { renderToString } from "react-dom/server";
+            const require = createRequire(process.cwd() + "/");
+            const builds = { esm: (await import(process.cwd() + "/dist/index.js")).default, cjs: require("./dist/index.cjs").default };
+            for (const [name, Drawer] of Object.entries(builds)) {
+              const html = renderToString(React.createElement(Drawer, { open: true, setOpen() {}, "aria-label": "<x>", className: "\"><b>" }, "content"));
+              if (!html.includes("role=\"dialog\"") || html.includes("<b>") || html.includes("<x>")) {
+                console.error(name + ": unexpected SSR output: " + html); process.exit(1);
+              }
+              console.log(name + " SSR ok (" + html.length + " bytes)");
+            }'
 
       - name: Check package contents
         run: npm pack --dry-run --ignore-scripts
