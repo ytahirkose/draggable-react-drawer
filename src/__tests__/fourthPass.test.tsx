@@ -87,6 +87,54 @@ describe('v2.7.2 regression tests', () => {
     });
   });
 
+  it('starts a new touch drag when the previous finger\'s touchend never arrived', () => {
+    // A row re-keyed during the gesture: its touchend goes to the detached node, not to window
+    function Row() {
+      const [key, setKey] = React.useState(0);
+      (globalThis as unknown as { bumpRow: () => void }).bumpRow = () => setKey((k) => k + 1);
+      return <div key={key} data-testid="row">row {key}</div>;
+    }
+    const onDragStart = jest.fn();
+    const onDragEnd = jest.fn();
+    render(
+      <Drawer
+        open
+        setOpen={() => {}}
+        verticalRatio={50}
+        snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+      >
+        <Row />
+      </Drawer>
+    );
+    flush();
+    const dialog = screen.getByRole('dialog');
+    const row = screen.getByTestId('row');
+    const a0 = { identifier: 1, clientX: 0, clientY: 400 };
+    fireEvent.touchStart(row, { touches: [a0], changedTouches: [a0] });
+    dispatchTouch('touchmove', [{ ...a0, clientY: 390 }], [{ ...a0, clientY: 390 }]);
+    act(() => (globalThis as unknown as { bumpRow: () => void }).bumpRow());
+    const lostEnd = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperty(lostEnd, 'touches', { value: [] });
+    Object.defineProperty(lostEnd, 'changedTouches', { value: [{ ...a0, clientY: 390 }] });
+    act(() => {
+      row.dispatchEvent(lostEnd);
+    });
+    flush(1000);
+    expect(dialog).toHaveStyle('height: 410px');
+
+    const b0 = { identifier: 2, clientX: 0, clientY: 400 };
+    fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [b0], changedTouches: [b0] });
+    dispatchTouch('touchmove', [{ ...b0, clientY: 300 }], [{ ...b0, clientY: 300 }]);
+    // The orphaned gesture is ended first (it settles on the 0.5 snap point, 400px), then the
+    // new finger drags 100px from there
+    expect(dialog).toHaveStyle('height: 500px');
+    // Callbacks stay paired
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+    expect(onDragStart).toHaveBeenCalledTimes(2);
+  });
+
   describe('closing the drawer during a drag', () => {
     const renderControlled = (open: boolean, props: Partial<React.ComponentProps<typeof Drawer>>) => (
       <Drawer open={open} setOpen={() => {}} verticalRatio={50} animationDuration={300} {...props}>

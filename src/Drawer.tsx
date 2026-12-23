@@ -1362,9 +1362,22 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       ]
     );
 
-    const isTouchGestureActive = () => {
+    /**
+     * `true` when a touchstart belongs to a touch gesture that is still running (a second
+     * finger), which must not restart it. When the tracked finger is no longer down, its
+     * touchend never reached `window` (e.g. its target was removed from the DOM): that orphaned
+     * gesture is ended normally (`onDragEnd` stays paired) and the new touch may start a drag.
+     */
+    const ignoreTouchStart = (touches: ArrayLike<TouchPoint>): boolean => {
       const state = dragStateRef.current;
-      return state.phase !== 'idle' && state.source === 'touch';
+      if (state.phase === 'idle' || state.source !== 'touch') {
+        return false;
+      }
+      if (state.touchId === null || findTrackedTouch(touches, state.touchId)) {
+        return true;
+      }
+      finishDragRef.current();
+      return false;
     };
 
     // Closed (prop, Escape, backdrop, `close()`) while a gesture is in progress: end the gesture
@@ -2337,7 +2350,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         onTouchStart={(e) => {
           if (isNested) e.stopPropagation();
           // A second finger does not restart a touch gesture that is already in progress
-          if (isTouchGestureActive()) return;
+          if (ignoreTouchStart(e.touches)) return;
           const start = getStartingTouch(e);
           if (start) {
             beginGesture(start.touch.clientX, start.touch.clientY, e.target, true, 'touch', start.id);
@@ -2440,7 +2453,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           }}
           onTouchStart={(e) => {
             if (isNested) e.stopPropagation();
-            if (!draggable || hasNestedOpenRef.current || isTouchGestureActive()) return;
+            if (!draggable || hasNestedOpenRef.current || ignoreTouchStart(e.touches)) return;
             const start = getStartingTouch(e);
             if (!start) return;
             if (
