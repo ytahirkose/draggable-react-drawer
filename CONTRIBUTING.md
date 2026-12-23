@@ -91,7 +91,7 @@ Releases go through `.github/workflows/release.yml` (Actions → Release → Run
 One-time setup by the repository owner:
 
 1. **Environment:** create an environment named `npm-publish` (Settings → Environments) with **required reviewers** and **deployment branches and tags** limited to `main` and `v*` tags. The publish job runs in it, so every real publish waits for a reviewer.
-2. **Credentials:** either add this repository and `release.yml` as a trusted publisher for the package on npmjs.com (preferred, no token), or add an `NPM_TOKEN` secret to the `npm-publish` environment.
+2. **Credentials:** add a trusted publisher for the package on npmjs.com (Settings → Trusted publishing → GitHub Actions: owner `ytahirkose`, repository `draggable-react-drawer`, workflow `release.yml`, environment `npm-publish`). This is the documented path: no token is stored, the publish job authenticates with a short-lived OIDC token (npm ≥ 11.5.1, checked by the job) and npm adds provenance. Then set the package to "Require two-factor authentication and disallow tokens". Only if trusted publishing cannot be used, add an `NPM_TOKEN` secret (granular, publish-only, short expiry) to the `npm-publish` environment; the job falls back to it.
 
 Each release:
 
@@ -99,7 +99,9 @@ Each release:
 2. Run the workflow on `main` (or the tag) with `dry_run` checked and read the `npm publish --dry-run` output.
 3. Run it again with `dry_run` unchecked. `latest` is used only when the version is a stable release greater than the current npm `latest`; for a prerelease or a backport set the `dist_tag` input (for example `next` or `v2-latest`).
 
-The `verify` job builds and packs the tarball without any credentials; the `publish` job only downloads that tarball and runs `npm publish <tgz> --provenance`, so no project dependency runs with publish rights.
+The `verify` job builds and packs the tarball without any credentials, refuses a commit that is not on `origin/main` (for `main` and tag runs), and ends the run successfully without publishing when the version is already on npm. The `publish` job only downloads that tarball and runs `npm publish <tgz> --ignore-scripts --provenance`, so no project dependency or lifecycle script runs with publish rights.
+
+Supported Node.js lines (December 2026): 22, 24 and 26 are tested as supported; 18 and 20 are end-of-life upstream but stay in CI because `engines` is `>=18` (narrowing it would be a breaking change for a major release).
 
 ## 🐛 Bug Reports
 

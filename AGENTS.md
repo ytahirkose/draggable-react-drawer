@@ -19,15 +19,17 @@ Run inside `draggable-react-drawer/`:
 - `src/types.ts` — Public TypeScript interfaces and prop JSDoc
 - `src/Drawer.tsx` — Main component: drag/touch/mouse engine, nested scroll handoff, velocity-preserving Euler spring physics, focus trap, Escape/open-stack coordination, ARIA & `data-*` attributes
 - `src/nestedContext.ts` — `NestedDrawerContext` for multi-level nested drawer coordination (depth tracking, parent scale, drag/Escape/Tab yield)
+- `src/sharedState.ts` — Page-wide state (`globalThis[Symbol.for('draggable-react-drawer.shared-state.v1')]`) shared by every copy of the library: scroll-lock count, open-drawer stack, drawer ids, background-scale registry. Bump the key suffix if its shape changes
 - `src/backgroundScale.ts` — Ref-counted inline-style snapshot/restore manager for `shouldScaleBackground` & `backgroundScaleTarget`
 - `registry/draggable-drawer.json` — shadcn/ui-compatible registry block
 - `src/__tests__/Drawer.test.tsx` — Jest + Testing Library + SSR test suite
 - `src/__tests__/deepPass.test.tsx` — v2.6 regression tests (hydration, focus, IME Escape, `dismissible`, `handleOnly`, drag callbacks, scroll lock)
 - `src/__tests__/secondPass.test.tsx` — v2.7 regression tests (panel-scoped drag filters, StrictMode focus, snap index sync, background-scale queries, `unstyled`, `onOpenChangeComplete`, `fastSwipeDismiss`)
 - `src/__tests__/reviewFixes.test.tsx` — v2.7 review regressions (portaled children, px/rem hydration, release rules for both `fastSwipeDismiss` modes, rem cache, `<Activity>` focus restore, replaced background wrapper, snap point typing / warnings)
+- `src/__tests__/thirdPass.test.tsx` — v2.7.1 regressions (two library copies: scroll lock / Escape / background scale; focus trap skips non-rendered tabbables; non-modal focus return)
 - `src/__tests__/snapUnits.test.tsx` — `px` / `rem` snap points (resolution, clamping, resize, controlled, invalid values, SSR + hydration)
 - `scripts/smoke-dist.mjs` — dist smoke test (`npm run test:dist`)
-- CI (`.github/workflows/ci.yml`) runs Node 18/20/22/24 × React 18/19 (`engines` says `>=18`, so 18 must stay in the matrix) plus a package job (publint, attw, `npm audit --omit=dev`); `release.yml` is manual-dispatch only, dry-runs by default, and publishes the tarball packed by its credential-free `verify` job from the `npm-publish` environment (see CONTRIBUTING.md → Releasing)
+- CI (`.github/workflows/ci.yml`) runs Node 18/20/22/24/26 × React 18/19 (`engines` says `>=18`, so 18 and 20 stay in the matrix although they are end-of-life) plus a package job (publint, attw, `npm audit --omit=dev`); `release.yml` is manual-dispatch only, dry-runs by default, and publishes the tarball packed by its credential-free `verify` job from the `npm-publish` environment with `npm publish --ignore-scripts` via npm trusted publishing (skips versions already on npm, requires the commit to be on `origin/main`) (see CONTRIBUTING.md → Releasing)
 - `tsup.config.ts` — Bundler config; prepends `"use client";` at byte 0 of `dist/index.js` and `dist/index.cjs` after Rollup tree-shaking (and shifts dev-build source maps by one line)
 
 ## Non-Negotiable Invariants

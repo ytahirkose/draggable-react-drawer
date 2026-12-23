@@ -62,7 +62,7 @@ export function SheetExample() {
 
 - **Full modal (default):** `modal={true}` — backdrop, scroll lock, `aria-modal="true"`, focus capture & `Tab` trap.
 - **Focus trap only:** `modal="trap-focus"` — captures focus and traps `Tab` without backdrop blocking or body scroll lock.
-- **Non-modal panel:** `modal={false}` — no `aria-modal`, no focus trap, no backdrop/scroll lock unless explicitly enabled.
+- **Non-modal panel:** `modal={false}` — no `aria-modal`, no focus trap, no backdrop/scroll lock unless explicitly enabled; closing it with focus inside returns focus to the opener.
 - **Swipe-to-dismiss vs persistent:** Include `0` in `snapPoints` to allow swipe-to-dismiss; omit `0` for persistent sheets.
 - **Not user-dismissible:** `dismissible={false}` (Escape, backdrop and swipe are ignored; close it from code).
 - **Selectable content (chat, code, docs):** `handleOnly` so only the handle drags.

@@ -269,7 +269,7 @@ shadcn/ui's Drawer is built on [Base UI](https://base-ui.com/react/components/dr
 
 ## Stacked & nested drawers
 
-Open drawers are tracked in a module-level stack ordered by nesting depth and open recency. `Escape` is handled only by the topmost open drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost focus-trapping drawer (`modal={true}` or `modal="trap-focus"`) traps `Tab`.
+Open drawers are tracked in one page-wide stack ordered by nesting depth and open recency (shared with any other copy of the library loaded on the page, e.g. the ESM and CJS builds, together with the body scroll-lock count and the background-scale registry). `Escape` is handled only by the topmost open drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost focus-trapping drawer (`modal={true}` or `modal="trap-focus"`) traps `Tab`.
 
 When a `<Drawer>` is rendered inside another `<Drawer>`'s children, `NestedDrawerContext` coordinates them automatically across 2+ levels:
 - Parent receives `data-nested-open="true"` and applies a subtle reversible depth scale/offset (disabled when `prefers-reduced-motion: reduce`).
@@ -387,7 +387,9 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 - Renders with `role="dialog"` and `tabIndex={-1}`; `aria-modal="true"` is set only when `modal` is `true` (the default).
 - When `modal` (or `'trap-focus'`), moves focus into the dialog when opened (to `initialFocus`, or keeps a child's `autoFocus`, otherwise the panel) and restores focus to the element that opened it when closed (or unmounted while open). This also holds under `React.StrictMode`'s development double mount.
 - With `unstyled`, the panel no longer has `outline: none`, so add your own focus style (for example `outline-none focus-visible:ring-2`).
-- When `modal`, traps `Tab` / `Shift+Tab` inside tabbable drawer children (negative `tabIndex`, disabled controls, disabled `fieldset` contents, `hidden` / `inert` / `aria-hidden` subtrees are skipped).
+- When `modal`, traps `Tab` / `Shift+Tab` inside tabbable drawer children (negative `tabIndex`, disabled controls, disabled `fieldset` contents, `hidden` / `inert` / `aria-hidden` subtrees and elements that are not rendered — `display: none`, `visibility: hidden` — are skipped).
+- When `modal={false}`, focus is not moved on open; if focus is inside the drawer when it closes, it returns to the element that opened it (focus elsewhere on the page is left alone).
+- The `Tab` trap is keyboard-only: background content is not made `inert`. `aria-modal="true"` (full modal) tells assistive technology to stay in the dialog.
 - `Escape` is ignored while an IME composition is active, so CJK users can cancel a composition without closing the drawer.
 - In development, logs a one-time `console.warn` when the dialog has neither `aria-label` nor `aria-labelledby`.
 - Honors `prefers-reduced-motion: reduce` by setting transition duration to `0ms` (with or without `unstyled`).

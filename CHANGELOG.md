@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-22
+
+### Fixed
+- **Two copies of the library on one page left the page unscrollable.** With the ESM and CJS builds both loaded (dual-package hazard) or two installed versions, each copy kept its own scroll-lock count: closing the drawers in open order unlocked the body while one was still open and finally restored `overflow: hidden`. The same snapshot problem left the background wrapper scaled, and one `Escape` closed one drawer of each copy. The lock count, open-drawer stack, drawer ids and background-scale registry now live in one page-wide object (`globalThis[Symbol.for('draggable-react-drawer.shared-state.v1')]`) shared by every copy from this version on.
+- **Focus trap: hidden tabbables let `Tab` leave the dialog.** A `display: none` or `visibility: hidden` button as the last tabbable meant `Tab` on the last visible control was not intercepted, and `Shift+Tab` on the first control "wrapped" to the hidden element (browsers ignore `focus()` on it) so focus did not move. The trap now wraps to the first / last rendered tabbable (`checkVisibility()` where available, computed styles otherwise).
+
+### Behaviour changes
+- **`modal={false}` drawers return focus to the opener when they close with focus inside.** Previously focus stayed on an element inside the `aria-hidden` closing panel and then fell back to `<body>` when the panel unmounted. Focus that is elsewhere on the page when the drawer closes is not touched, and focus is still not moved when a non-modal drawer opens.
+
+### Security / maintenance
+- Release workflow: the credential-free `verify` job now also checks that the commit is on `origin/main` (for `main` and tag runs) and ends the run successfully, without a publish job, when the version is already on npm; `publish` runs `npm publish --ignore-scripts`, re-checks the tarball name / version and requires npm ≥ 11.5.1 for trusted publishing. Trusted publishing (OIDC) is the documented path; `NPM_TOKEN` is a fallback only. `publishConfig` sets `access: public` and `provenance: true`.
+- GitHub Actions moved to node24-runtime releases pinned by SHA (checkout v7.0.1, setup-node v7.2.0, upload-artifact v7.0.2, download-artifact v8.0.2, configure-pages v6.0.0, upload-pages-artifact v5.0.1, deploy-pages v5.0.1); the demo deployment was unpinned on Node 20 with workflow-wide `pages` / `id-token` write. `persist-credentials: false`, job timeouts, `npm ci --ignore-scripts`, no dependency cache in release jobs, `npm audit signatures` in CI.
+- CI adds Node 26 (active LTS since 2026-10-28). Node 18 and 20 are end-of-life upstream but stay in CI because `engines` remains `>=18`.
+- Dependabot for npm and GitHub Actions (grouped, 7-day cooldown).
+- Dev dependencies: `@testing-library/user-event` 14.6.15, `@types/react` 19.3.4, `typescript-eslint` 8.77.0. Remaining `npm audit` findings are dev-only and not reachable (no runtime dependencies): `parse5` < 8.1.1 via `jsdom` 26 (GHSA-wp8c-jm64-5g84; `jsdom` ≥ 27 drops Node 18), `glob` / `minimatch` inside Jest (GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c, GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4; fixes are new majors), `esbuild` dev server on Windows (GHSA-g7r4-m6w7-qqqr; only `tsup` builds use it).
+- `SECURITY.md`: supported versions `2.7.x`, private vulnerability reporting, release / supply-chain notes.
+
 ## [2.7.0] - 2026-12-22
 
 ### Behaviour changes
