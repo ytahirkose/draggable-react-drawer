@@ -10,7 +10,17 @@ updates:
       default-days: 7
       semver-major-days: 30
     open-pull-requests-limit: 5
+    ignore:
+      # TypeScript 7 (native compiler) ships no JavaScript compiler API: ts-jest (<7),
+      # typescript-eslint (<6.1) and tsup's declaration build cannot use it yet. Revisit when
+      # those tools support TypeScript 7.
+      - dependency-name: typescript
+        versions: [">= 7"]
     groups:
+      # ESLint majors must move together with @eslint/js (its recommended config)
+      eslint-major:
+        patterns: ["eslint", "@eslint/js"]
+        update-types: [major]
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
