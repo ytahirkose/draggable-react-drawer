@@ -1,3 +1,5 @@
+import { getSharedState } from './sharedState';
+
 interface ElementStyleSnapshot {
   transform: string;
   transformOrigin: string;
@@ -23,7 +25,11 @@ const MAX_SCALE_DELTA = 0.06;
 const MAX_TRANSLATE_Y_PX = 8;
 const MAX_BORDER_RADIUS_PX = 8;
 
-const scaledElements = new Map<HTMLElement, BackgroundScaleEntry>();
+// Shared by every copy of the library on the page, so a second copy never snapshots the
+// first copy's scaled styles as the "original" ones (see `sharedState.ts`).
+function getScaledElements(): Map<HTMLElement, BackgroundScaleEntry> {
+  return getSharedState().scaledElements as Map<HTMLElement, BackgroundScaleEntry>;
+}
 
 function captureSnapshot(el: HTMLElement): ElementStyleSnapshot {
   return {
@@ -119,6 +125,7 @@ export function updateBackgroundScale(
 ): HTMLElement[] {
   // During a drag gesture this runs on every pointer move; reuse the elements found when the
   // gesture started instead of re-querying the document, as long as they are still attached.
+  const scaledElements = getScaledElements();
   const canReuse =
     reusePreviousTargets &&
     previousTargets.length > 0 &&
@@ -157,6 +164,7 @@ function releaseBackgroundScaleElement(
   el: HTMLElement,
   durationMs: number
 ): void {
+  const scaledElements = getScaledElements();
   const entry = scaledElements.get(el);
   if (!entry) {
     return;

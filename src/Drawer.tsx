@@ -12,6 +12,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import { releaseBackgroundScale, updateBackgroundScale } from './backgroundScale';
 import { NestedDrawerContext, useNestedDrawerContext } from './nestedContext';
+import { getSharedState, type SharedOpenDrawerEntry } from './sharedState';
 import type {
   DrawerDragEndInfo,
   DrawerPosition,
@@ -71,22 +72,17 @@ interface DragGestureState {
   scrollableAncestors: HTMLElement[];
 }
 
-interface OpenDrawerEntry {
-  id: number;
-  depth: number;
-  trapsFocus: () => boolean;
-}
+type OpenDrawerEntry = SharedOpenDrawerEntry;
 
 /**
- * Module-level stack of currently open drawers (in open order). Only the topmost
- * drawer handles `Escape`, and only the topmost focus-trapping drawer traps `Tab`.
- * Nested depth takes precedence over registration order so React's bottom-up
- * effect execution still gives child drawers priority when mounted together.
+ * Stack of currently open drawers (in open order), shared by every copy of the library on
+ * the page (see `sharedState.ts`). Only the topmost drawer handles `Escape`, and only the
+ * topmost focus-trapping drawer traps `Tab`. Nested depth takes precedence over registration
+ * order so React's bottom-up effect execution still gives child drawers priority when mounted
+ * together.
  */
-const openDrawerStack: OpenDrawerEntry[] = [];
-let drawerIdCounter = 0;
-
 function isTopmostDrawer(id: number): boolean {
+  const openDrawerStack = getSharedState().openDrawers;
   let winner: OpenDrawerEntry | null = null;
   for (let i = 0; i < openDrawerStack.length; i++) {
     const candidate = openDrawerStack[i];
@@ -98,6 +94,7 @@ function isTopmostDrawer(id: number): boolean {
 }
 
 function isTopmostModalDrawer(id: number): boolean {
+  const openDrawerStack = getSharedState().openDrawers;
   let winner: OpenDrawerEntry | null = null;
   for (let i = 0; i < openDrawerStack.length; i++) {
     const candidate = openDrawerStack[i];
@@ -203,9 +200,6 @@ function buildSnapEntries(
   return effective.slice().sort((a, b) => a.value - b.value || a.index - b.index);
 }
 
-let scrollLockCount = 0;
-let savedBodyOverflow: string | null = null;
-let savedBodyPaddingRight: string | null = null;
 
 function getScrollbarWidth(): number {
   if (typeof window === 'undefined' || !document.documentElement) {
@@ -219,32 +213,35 @@ function acquireBodyScrollLock(): void {
   if (typeof document === 'undefined' || !document.body) {
     return;
   }
-  if (scrollLockCount === 0) {
+  // Shared by every copy of the library, so two copies never save each other's `hidden`
+  const lock = getSharedState().scrollLock;
+  if (lock.count === 0) {
     const body = document.body;
     // Measure before hiding overflow: the classic scrollbar disappears once overflow is hidden
     const scrollbarWidth = getScrollbarWidth();
-    savedBodyOverflow = body.style.overflow;
-    savedBodyPaddingRight = body.style.paddingRight;
+    lock.savedOverflow = body.style.overflow;
+    lock.savedPaddingRight = body.style.paddingRight;
     body.style.overflow = 'hidden';
     if (scrollbarWidth > 0) {
       // Compensate for the removed scrollbar so page content does not shift horizontally
-      const base = savedBodyPaddingRight || '0px';
+      const base = lock.savedPaddingRight || '0px';
       body.style.paddingRight = `calc(${base} + ${scrollbarWidth}px)`;
     }
   }
-  scrollLockCount += 1;
+  lock.count += 1;
 }
 
 function releaseBodyScrollLock(): void {
-  if (typeof document === 'undefined' || !document.body || scrollLockCount === 0) {
+  const lock = getSharedState().scrollLock;
+  if (typeof document === 'undefined' || !document.body || lock.count <= 0) {
     return;
   }
-  scrollLockCount -= 1;
-  if (scrollLockCount === 0) {
-    document.body.style.overflow = savedBodyOverflow ?? '';
-    document.body.style.paddingRight = savedBodyPaddingRight ?? '';
-    savedBodyOverflow = null;
-    savedBodyPaddingRight = null;
+  lock.count -= 1;
+  if (lock.count === 0) {
+    document.body.style.overflow = lock.savedOverflow ?? '';
+    document.body.style.paddingRight = lock.savedPaddingRight ?? '';
+    lock.savedOverflow = null;
+    lock.savedPaddingRight = null;
   }
 }
 
@@ -424,6 +421,56 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     if (isInDisabledFieldset(el, container)) return false;
     return !isHiddenWithinContainer(el, container);
   });
+}
+
+/**
+ * `false` when `el` is not rendered (`display: none` on it or an ancestor up to `container`, or
+ * `visibility: hidden` / `collapse`). Browsers ignore `focus()` on such elements, so the focus
+ * trap must not pick them as the first / last tabbable. Uses `checkVisibility()` where supported.
+ */
+function isRendered(el: HTMLElement, container: HTMLElement): boolean {
+  const withCheck = el as HTMLElement & {
+    checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean;
+  };
+  if (typeof withCheck.checkVisibility === 'function') {
+    return withCheck.checkVisibility({ visibilityProperty: true });
+  }
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return true;
+  }
+  const own = window.getComputedStyle(el);
+  if (own.visibility === 'hidden' || own.visibility === 'collapse') {
+    return false;
+  }
+  let current: HTMLElement | null = el;
+  while (current && current !== container) {
+    if (window.getComputedStyle(current).display === 'none') {
+      return false;
+    }
+    current = current.parentElement;
+  }
+  return true;
+}
+
+/** First and last rendered tabbable descendants (scanning only from the two ends). */
+function getTabBoundaries(container: HTMLElement): { first: HTMLElement; last: HTMLElement } | null {
+  const focusable = getFocusableElements(container);
+  let first: HTMLElement | null = null;
+  for (let i = 0; i < focusable.length; i++) {
+    if (isRendered(focusable[i], container)) {
+      first = focusable[i];
+      break;
+    }
+  }
+  if (!first) {
+    return null;
+  }
+  for (let i = focusable.length - 1; i >= 0; i--) {
+    if (isRendered(focusable[i], container)) {
+      return { first, last: focusable[i] };
+    }
+  }
+  return { first, last: first };
 }
 
 /**
@@ -675,8 +722,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const focusedPanelRef = useRef<HTMLDivElement | null>(null);
     const drawerIdRef = useRef<number | null>(null);
     if (drawerIdRef.current === null) {
-      drawerIdCounter += 1;
-      drawerIdRef.current = drawerIdCounter;
+      const shared = getSharedState();
+      shared.nextId += 1;
+      drawerIdRef.current = shared.nextId;
     }
     const drawerId = drawerIdRef.current;
     const parentNestedContext = useNestedDrawerContext();
@@ -1447,6 +1495,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         depth: nestedDepth,
         trapsFocus: () => modalRef.current === true || modalRef.current === 'trap-focus'
       };
+      const openDrawerStack = getSharedState().openDrawers;
       openDrawerStack.push(entry);
       return () => {
         const idx = openDrawerStack.indexOf(entry);
@@ -1565,6 +1614,24 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (toRestore && toRestore.isConnected) {
           toRestore.focus?.();
         }
+      } else if (!open) {
+        // Non-trapping drawer closed while focus is inside it: the panel becomes `aria-hidden`
+        // during the exit animation and is then removed, which would drop focus to <body>.
+        // Return focus to the opener; focus elsewhere on the page is left alone.
+        const panel = panelRef.current;
+        const active = document.activeElement;
+        const opener = openerElementRef.current;
+        if (
+          panel &&
+          active &&
+          panel.contains(active) &&
+          opener &&
+          opener !== document.body &&
+          opener.isConnected &&
+          !panel.contains(opener)
+        ) {
+          opener.focus?.();
+        }
       }
     }, [open, shouldRender, shouldTrapFocus]);
 
@@ -1643,14 +1710,13 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           isTopmostModalDrawer(drawerId)
         ) {
           const panel = panelRef.current;
-          const focusable = getFocusableElements(panel);
-          if (focusable.length === 0) {
+          const boundaries = getTabBoundaries(panel);
+          if (!boundaries) {
             event.preventDefault();
             panel.focus();
             return;
           }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
+          const { first, last } = boundaries;
           const active = document.activeElement;
           const outsidePanel = !active || !panel.contains(active);
           if (event.shiftKey) {
