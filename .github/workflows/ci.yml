@@ -9,33 +9,44 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Node ${{ matrix.node-version }} / React ${{ matrix.react-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     strategy:
       fail-fast: false
       matrix:
-        node-version: [18, 20, 22, 24]
+        # 22, 24 and 26 are the supported Node lines (Dec 2026). 18 and 20 are end-of-life but
+        # still inside `engines` (>=18), so they keep running the suite until a major release.
+        node-version: [18, 20, 22, 24, 26]
         react-version: [18, 19]
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Use React ${{ matrix.react-version }}
         if: matrix.react-version != 19
-        run: npm install --no-save react@${{ matrix.react-version }} react-dom@${{ matrix.react-version }}
+        env:
+          REACT_VERSION: ${{ matrix.react-version }}
+        run: npm install --no-save --ignore-scripts "react@${REACT_VERSION}" "react-dom@${REACT_VERSION}"
 
       - name: Run type checking
         run: npm run type-check
@@ -53,23 +64,26 @@ jobs:
         run: npm run test:dist
 
       - name: Check package contents
-        run: npm pack --dry-run
+        run: npm pack --dry-run --ignore-scripts
 
   package:
     name: Package checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build
@@ -82,3 +96,6 @@ jobs:
 
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Verify registry signatures and provenance of installed packages
+        run: npm audit signatures
