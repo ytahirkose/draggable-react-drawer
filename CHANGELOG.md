@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.4] - 2026-12-24
+
+### Fixed
+- **With `spring`, a viewport resize during the animation (rotation, on-screen keyboard) was lost:** the drawer settled on its old size.
+- **Changes that arrive while the panel is pressed are applied on release.** A new `activeSnapPoint`, `ref.snapTo()` or a viewport resize during a press without movement was dropped, and the drawer disagreed with its prop until the next change.
+- A new `verticalRatio` set by the same press that touches the panel is no longer lost.
+
 ## [2.7.3] - 2026-12-24
 
 ### Fixed

@@ -73,6 +73,9 @@ interface DragGestureState {
   interruptedAnimation: boolean;
   /** Completion callback of the interrupted spring */
   interruptedOnComplete: (() => void) | null;
+  /** A controlled `activeSnapPoint` / the viewport changed during the press: applied on release */
+  missedSnap: boolean;
+  missedResize: boolean;
   scrollableAncestors: HTMLElement[];
   /** `Touch.identifier` of the finger that started a touch gesture (`null`: not known) */
   touchId: number | null;
@@ -903,6 +906,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const springRafRef = useRef<number | null>(null);
     const openRafRef = useRef<number | null>(null);
     const springTargetRef = useRef<number | null>(null);
+    /** Current velocity (px/s) of the running spring */
+    const springVelocityRef = useRef(0);
     const springOnCompleteRef = useRef<(() => void) | null>(null);
     const pendingCloseVelocityRef = useRef(0);
     const scaledTargetsRef = useRef<HTMLElement[]>([]);
@@ -921,6 +926,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       hasMoved: false,
       interruptedAnimation: false,
       interruptedOnComplete: null,
+      missedSnap: false,
+      missedResize: false,
       scrollableAncestors: [],
       touchId: null
     });
@@ -1225,6 +1232,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         springOnCompleteRef.current = onComplete ?? null;
         setIsSpringAnimating(true);
 
+        springVelocityRef.current = velocityPx;
+
         let lastTime: number | null = null;
         let elapsedTotal = 0;
 
@@ -1269,6 +1278,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             return;
           }
 
+          springVelocityRef.current = velocityPx;
           updateSize(positionPx);
           springRafRef.current = requestAnimationFrame(step);
         };
@@ -1550,7 +1560,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
       if (dragStateRef.current.phase === 'dragging') {
-        // Never yank the panel mid-drag; the release will request a settle.
+        // Never yank the panel mid-drag; the release settles onto the new snap point.
+        dragStateRef.current.missedSnap = true;
         return;
       }
       if (isValidSnapValue(activeSnapPoint)) {
@@ -1854,6 +1865,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const applyResize = () => {
         frame = null;
         if (dragStateRef.current.phase === 'dragging') {
+          dragStateRef.current.missedResize = true;
           return;
         }
         const viewport = getViewportSize(position);
@@ -1870,7 +1882,16 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             findSnapIndexForValue(getSnapEntriesRef.current(viewport), activeRatioRef.current)
           );
         }
-        updateSize(Math.round(viewport * activeRatioRef.current));
+        const target = Math.round(viewport * activeRatioRef.current);
+        if (openRafRef.current !== null) {
+          return; // the pending opening frame reads the new viewport and ratio
+        }
+        if (springRafRef.current !== null) {
+          // Redirect the running spring; it would overwrite the size and settle on the old target
+          startSpringAnimation(target, springVelocityRef.current, springOnCompleteRef.current ?? undefined);
+        } else {
+          updateSize(target);
+        }
       };
       const handleResize = () => {
         if (typeof requestAnimationFrame !== 'function') {
@@ -1889,7 +1910,34 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         window.removeEventListener('resize', handleResize);
         window.visualViewport?.removeEventListener('resize', handleResize);
       };
-    }, [keyboardAware, open, position, updateSize, invalidateSnapCache]);
+    }, [keyboardAware, open, position, updateSize, startSpringAnimation, invalidateSnapCache]);
+
+    /** Animate to the active snap point (`fromProp`: re-read the controlled `activeSnapPoint`). */
+    const settleOnActiveSnap = useCallback(
+      (fromProp: boolean, onComplete?: () => void) => {
+        const viewport = getViewportSize(position);
+        invalidateSnapCache();
+        const entries = getSnapEntriesRef.current(viewport);
+        const prop = activeSnapPointRef.current;
+        const raw = fromProp && isValidSnapValue(prop) ? prop : activeSnapRawRef.current;
+        if (raw !== null) {
+          activeRatioRef.current =
+            resolveSnapFraction(raw, viewport, createRemGetter()) ?? activeRatioRef.current;
+          activeSnapRawRef.current = raw;
+          setActiveSnapIndex(findSnapIndex(entries, raw, activeRatioRef.current));
+        } else {
+          setActiveSnapIndex(findSnapIndexForValue(entries, activeRatioRef.current));
+        }
+        const target = Math.round(viewport * activeRatioRef.current);
+        if (canAnimateWithSpring()) {
+          startSpringAnimation(target, 0, onComplete);
+        } else {
+          updateSize(target);
+          onComplete?.();
+        }
+      },
+      [position, invalidateSnapCache, canAnimateWithSpring, startSpringAnimation, updateSize]
+    );
 
     const finishDrag = useCallback(() => {
       const state = dragStateRef.current;
@@ -1913,6 +1961,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       const viewport = getViewportSize(position);
 
       if (!wasDragging || !hasMoved) {
+        if ((state.missedSnap || state.missedResize) && openRef.current) {
+          settleOnActiveSnap(state.missedSnap, state.interruptedOnComplete ?? undefined);
+          return;
+        }
         // A tap must not leave the panel where it stopped the animation, between two snap points
         if (state.interruptedAnimation && springRafRef.current === null) {
           const target = openRef.current ? Math.round(viewport * activeRatioRef.current) : 0;
@@ -2064,7 +2116,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       effectiveDismissThreshold,
       canAnimateWithSpring,
       startSpringAnimation,
-      updateSize
+      updateSize,
+      settleOnActiveSnap
     ]);
 
     const beginGesture = useCallback(
@@ -2079,6 +2132,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         if (!draggable || hasNestedOpenRef.current) return;
         const interruptedAnimation = springRafRef.current !== null;
         const interruptedOnComplete = springOnCompleteRef.current;
+        // A new size (e.g. `verticalRatio`) of an open drawer that waits for its first frame
+        const retargeting = openRafRef.current !== null && !openCompletePendingRef.current;
         cancelOpenRaf();
         flushOpenComplete();
         stopSpringAnimation();
@@ -2111,6 +2166,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           hasMoved: false,
           interruptedAnimation,
           interruptedOnComplete,
+          missedSnap: false,
+          missedResize: retargeting,
           scrollableAncestors: ancestors,
           touchId: source === 'touch' ? touchId : null
         };
