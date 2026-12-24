@@ -135,6 +135,149 @@ describe('v2.7.2 regression tests', () => {
     expect(onDragStart).toHaveBeenCalledTimes(2);
   });
 
+  describe('touch identifiers reused by the browser (a lone finger is often id 0)', () => {
+    type Bump = { bumpRow2: () => void };
+    function Row() {
+      const [key, setKey] = React.useState(0);
+      (globalThis as unknown as Bump).bumpRow2 = () => setKey((k) => k + 1);
+      return <div key={key} data-testid="row">row {key}</div>;
+    }
+
+    function loseTouchEnd(row: HTMLElement, t: FakeTouch) {
+      act(() => (globalThis as unknown as Bump).bumpRow2());
+      const lostEnd = new Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(lostEnd, 'touches', { value: [] });
+      Object.defineProperty(lostEnd, 'changedTouches', { value: [t] });
+      act(() => {
+        row.dispatchEvent(lostEnd);
+      });
+    }
+
+    function runLostEndThenSameId(strict: boolean) {
+      const onDragStart = jest.fn();
+      const onDragEnd = jest.fn();
+      const sheet = (
+        <Drawer
+          open
+          setOpen={() => {}}
+          verticalRatio={50}
+          snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        >
+          <Row />
+        </Drawer>
+      );
+      render(strict ? <React.StrictMode>{sheet}</React.StrictMode> : sheet);
+      flush();
+      const dialog = screen.getByRole('dialog');
+      const row = screen.getByTestId('row');
+      const a0 = { identifier: 0, clientX: 0, clientY: 400 };
+      fireEvent.touchStart(row, { touches: [a0], changedTouches: [a0] });
+      dispatchTouch('touchmove', [{ ...a0, clientY: 380 }], [{ ...a0, clientY: 380 }]);
+      expect(dialog).toHaveStyle('height: 420px');
+      loseTouchEnd(row, { ...a0, clientY: 380 });
+      flush(1000);
+
+      // A new finger with the same identifier 0 on the handle (the event bubbles to the panel)
+      const b0 = { identifier: 0, clientX: 0, clientY: 600 };
+      fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [b0], changedTouches: [b0] });
+      dispatchTouch('touchmove', [{ ...b0, clientY: 580 }], [{ ...b0, clientY: 580 }]);
+      // The orphan settles on 0.5 (400px), then the new finger drags 20px from there
+      expect(dialog).toHaveStyle('height: 420px');
+      expect(onDragEnd).toHaveBeenCalledTimes(1);
+      expect(onDragStart).toHaveBeenCalledTimes(2);
+      act(() => {
+        jest.advanceTimersByTime(150);
+      });
+      dispatchTouch('touchend', [], [{ ...b0, clientY: 580 }]);
+      expect(onDragEnd).toHaveBeenCalledTimes(2);
+    }
+
+    it('ends the orphaned gesture and starts a new one for the same identifier', () => {
+      runLostEndThenSameId(false);
+    });
+
+    it('does the same under StrictMode', () => {
+      runLostEndThenSameId(true);
+    });
+
+    it('treats a handle touchstart bubbling to the panel as one start', () => {
+      const onDragStart = jest.fn();
+      const onDragEnd = jest.fn();
+      render(
+        <Drawer open setOpen={() => {}} verticalRatio={50} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+          <div>content</div>
+        </Drawer>
+      );
+      flush();
+      const dialog = screen.getByRole('dialog');
+      const a0 = { identifier: 0, clientX: 0, clientY: 400 };
+      fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [a0], changedTouches: [a0] });
+      dispatchTouch('touchmove', [{ ...a0, clientY: 350 }], [{ ...a0, clientY: 350 }]);
+      expect(dialog).toHaveStyle('height: 450px');
+      expect(onDragStart).toHaveBeenCalledTimes(1);
+      expect(onDragEnd).not.toHaveBeenCalled();
+    });
+
+    it('still ignores a second finger while the first (id 0) is down', () => {
+      render(
+        <Drawer open setOpen={() => {}} verticalRatio={50}>
+          <div>content</div>
+        </Drawer>
+      );
+      flush();
+      const dialog = screen.getByRole('dialog');
+      const a0 = { identifier: 0, clientX: 0, clientY: 400 };
+      fireEvent.touchStart(screen.getByTestId('drawer-handle'), { touches: [a0], changedTouches: [a0] });
+      const a1 = { ...a0, clientY: 350 };
+      dispatchTouch('touchmove', [a1], [a1]);
+      const b0 = { identifier: 1, clientX: 0, clientY: 100 };
+      fireEvent.touchStart(screen.getByText('content'), { touches: [a1, b0], changedTouches: [b0] });
+      const a2 = { ...a0, clientY: 340 };
+      dispatchTouch('touchmove', [a2, b0], [a2]);
+      expect(dialog).toHaveStyle('height: 460px');
+    });
+
+    it('restarts only the nested drawer, not its parent', () => {
+      const parentEnd = jest.fn();
+      const childEnd = jest.fn();
+      render(
+        <Drawer open setOpen={() => {}} verticalRatio={80} aria-label="parent" onDragEnd={parentEnd}>
+          <Drawer
+            open
+            setOpen={() => {}}
+            verticalRatio={50}
+            snapPoints={[0, 0.25, 0.5, 0.75, 1]}
+            aria-label="child"
+            onDragEnd={childEnd}
+          >
+            <Row />
+          </Drawer>
+        </Drawer>
+      );
+      flush();
+      const parent = screen.getByRole('dialog', { name: 'parent' });
+      const child = screen.getByRole('dialog', { name: 'child' });
+      const parentHeight = parent.style.height;
+      const row = screen.getByTestId('row');
+      const a0 = { identifier: 0, clientX: 0, clientY: 400 };
+      fireEvent.touchStart(row, { touches: [a0], changedTouches: [a0] });
+      dispatchTouch('touchmove', [{ ...a0, clientY: 380 }], [{ ...a0, clientY: 380 }]);
+      expect(child).toHaveStyle('height: 420px');
+      loseTouchEnd(row, { ...a0, clientY: 380 });
+      flush(1000);
+      const childHandle = child.querySelector('[data-testid="drawer-handle"]') as HTMLElement;
+      const b0 = { identifier: 0, clientX: 0, clientY: 600 };
+      fireEvent.touchStart(childHandle, { touches: [b0], changedTouches: [b0] });
+      dispatchTouch('touchmove', [{ ...b0, clientY: 580 }], [{ ...b0, clientY: 580 }]);
+      expect(child).toHaveStyle('height: 420px');
+      expect(childEnd).toHaveBeenCalledTimes(1);
+      expect(parent.style.height).toBe(parentHeight);
+      expect(parentEnd).not.toHaveBeenCalled();
+    });
+  });
+
   describe('closing the drawer during a drag', () => {
     const renderControlled = (open: boolean, props: Partial<React.ComponentProps<typeof Drawer>>) => (
       <Drawer open={open} setOpen={() => {}} verticalRatio={50} animationDuration={300} {...props}>

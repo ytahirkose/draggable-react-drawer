@@ -1368,15 +1368,25 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
      * touchend never reached `window` (e.g. its target was removed from the DOM): that orphaned
      * gesture is ended normally (`onDragEnd` stays paired) and the new touch may start a drag.
      */
-    const ignoreTouchStart = (touches: ArrayLike<TouchPoint>): boolean => {
+    const gestureStartEventRef = useRef<Event | null>(null);
+    const ignoreTouchStart = (e: React.TouchEvent): boolean => {
       const state = dragStateRef.current;
-      if (state.phase === 'idle' || state.source !== 'touch') {
-        return false;
+      if (state.phase !== 'idle' && state.source === 'touch') {
+        // The event that started this gesture, bubbling from the handle to the panel
+        if (gestureStartEventRef.current === e.nativeEvent || state.touchId === null) {
+          return true;
+        }
+        // Browsers reuse identifiers (a lone finger is always 0 in Chrome on Android): a tracked
+        // id that has just started again is a new finger, so the old one is gone.
+        if (
+          findTrackedTouch(e.touches, state.touchId) &&
+          !findTrackedTouch(e.changedTouches, state.touchId)
+        ) {
+          return true;
+        }
+        finishDragRef.current();
       }
-      if (state.touchId === null || findTrackedTouch(touches, state.touchId)) {
-        return true;
-      }
-      finishDragRef.current();
+      gestureStartEventRef.current = e.nativeEvent;
       return false;
     };
 
@@ -2350,7 +2360,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         onTouchStart={(e) => {
           if (isNested) e.stopPropagation();
           // A second finger does not restart a touch gesture that is already in progress
-          if (ignoreTouchStart(e.touches)) return;
+          if (ignoreTouchStart(e)) return;
           const start = getStartingTouch(e);
           if (start) {
             beginGesture(start.touch.clientX, start.touch.clientY, e.target, true, 'touch', start.id);
@@ -2453,7 +2463,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           }}
           onTouchStart={(e) => {
             if (isNested) e.stopPropagation();
-            if (!draggable || hasNestedOpenRef.current || ignoreTouchStart(e.touches)) return;
+            if (!draggable || hasNestedOpenRef.current || ignoreTouchStart(e)) return;
             const start = getStartingTouch(e);
             if (!start) return;
             if (
