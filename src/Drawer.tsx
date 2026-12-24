@@ -69,6 +69,10 @@ interface DragGestureState {
   lastSampleSize: number;
   velocityPxPerMs: number;
   hasMoved: boolean;
+  /** The gesture stopped a running spring: a release without movement resumes it */
+  interruptedAnimation: boolean;
+  /** Completion callback of the interrupted spring */
+  interruptedOnComplete: (() => void) | null;
   scrollableAncestors: HTMLElement[];
   /** `Touch.identifier` of the finger that started a touch gesture (`null`: not known) */
   touchId: number | null;
@@ -915,6 +919,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       lastSampleSize: 0,
       velocityPxPerMs: 0,
       hasMoved: false,
+      interruptedAnimation: false,
+      interruptedOnComplete: null,
       scrollableAncestors: [],
       touchId: null
     });
@@ -1904,11 +1910,17 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       setIsTracking(false);
       setIsDragging(false);
 
+      const viewport = getViewportSize(position);
+
       if (!wasDragging || !hasMoved) {
+        // A tap must not leave the panel where it stopped the animation, between two snap points
+        if (state.interruptedAnimation && springRafRef.current === null) {
+          const target = openRef.current ? Math.round(viewport * activeRatioRef.current) : 0;
+          startSpringAnimation(target, 0, state.interruptedOnComplete ?? undefined);
+        }
         return;
       }
 
-      const viewport = getViewportSize(position);
       const ratio = viewport > 0 ? finalSize / viewport : 0;
       const releaseVelocityPxPerSec = Math.max(
         -MAX_SPRING_VELOCITY,
@@ -2065,6 +2077,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         touchId: number | null = null
       ) => {
         if (!draggable || hasNestedOpenRef.current) return;
+        const interruptedAnimation = springRafRef.current !== null;
+        const interruptedOnComplete = springOnCompleteRef.current;
         cancelOpenRaf();
         flushOpenComplete();
         stopSpringAnimation();
@@ -2095,6 +2109,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           lastSampleSize: initialSize,
           velocityPxPerMs: 0,
           hasMoved: false,
+          interruptedAnimation,
+          interruptedOnComplete,
           scrollableAncestors: ancestors,
           touchId: source === 'touch' ? touchId : null
         };

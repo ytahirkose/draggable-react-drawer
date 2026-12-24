@@ -2,7 +2,7 @@
 
 > Standalone, zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with multi-edge positioning (`bottom`, `top`, `left`, `right`), snap points (fractions, `px`, `rem`), nested scroll handoff, velocity-preserving spring physics, nested drawer coordination, iOS-style background scaling, `modal="trap-focus"`, an `unstyled` mode for Tailwind, `data-*` state attributes, and SSR / Next.js App Router support.
 
-Package version: `2.7.2`
+Package version: `2.7.3`
 Runtime dependencies: `0` (peer dependencies: `react >= 18`, `react-dom >= 18`)
 Repository: https://github.com/ytahirkose/draggable-react-drawer
 Live demo: https://ytahirkose.github.io/draggable-react-drawer/

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.3] - 2026-12-24
+
+### Fixed
+- **With `spring`, a tap during an animation left the drawer between two snap points.** Touching or clicking the panel stops a running spring so it can be dragged; a release without movement never started it again, so the panel stayed where it was (for example 321px instead of 400px). The animation now continues to the active snap point. The default CSS-transition mode was not affected.
+
+### Maintenance
+- Dev dependencies: TypeScript 6.0.3, `eslint` 10.17.0, `globals` 17.15.0 (the built output is byte-identical).
+
 ## [2.7.2] - 2026-12-23
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
   "name": "draggable-react-drawer",
-  "version": "2.7.2",
+  "version": "2.7.3",
   "type": "module",
   "description": "A zero-dependency, accessible draggable drawer and bottom sheet for React 18 and 19: snap points (fractions, px, rem), nested drawers, spring physics, unstyled/Tailwind mode. A maintained vaul alternative.",
   "main": "./dist/index.cjs",
