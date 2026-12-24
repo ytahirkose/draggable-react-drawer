@@ -9,7 +9,9 @@ module.exports = {
           jsx: 'react-jsx',
           esModuleInterop: true,
           module: 'CommonJS',
-          moduleResolution: 'node'
+          moduleResolution: 'bundler',
+          // TypeScript 6 no longer includes every @types package by default
+          types: ['node', 'jest', '@testing-library/jest-dom']
         }
       }
     ]
