@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.5] - 2026-12-25
+
+### Fixed
+- Return early from `releaseBackgroundScaleElement` when `drawerId` is not active and clear `scaledTargetsRef` immediately on close so stacked/closing drawers do not cancel another drawer's restore timer.
+- Support RTL horizontal scroll handoff in `canDragWithScrollableAncestors`.
+- Preserve stylesheet `body` `padding-right` when `acquireBodyScrollLock` locks scroll.
+- Fixed CI badge URL, `SKILL.md` numbering, `AGENTS.md`, and streamlined `README.md`.
+
 ## [2.7.4] - 2026-12-24
 
 ### Fixed
