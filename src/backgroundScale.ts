@@ -169,7 +169,9 @@ function releaseBackgroundScaleElement(
   if (!entry) {
     return;
   }
-  entry.requests.delete(drawerId);
+  if (!entry.requests.delete(drawerId)) {
+    return;
+  }
 
   if (entry.requests.size > 0) {
     applyEntryStyles(entry);

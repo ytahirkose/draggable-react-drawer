@@ -93,5 +93,5 @@ Simply render a child `<Drawer>` inside a parent `<Drawer>`'s children:
 2. **Expecting background scaling without `data-drawer-wrapper`:** Add `data-drawer-wrapper=""` on your app root, or pass `backgroundScaleTarget="#your-root"`.
 3. **Forgetting portal inside transformed layouts:** Use `container={mounted ? document.body : null}` to avoid CSS containing-block clipping.
 4. **Porting vaul / Base UI code:** `direction` / `swipeDirection="down"` → `position="bottom"`, `setActiveSnapPoint` / `snapPoint` → `activeSnapPoint` + `onSnapPointChange`, add `0` to `snapPoints` for swipe-to-dismiss. `'148px'` strings work; Base UI's numeric pixels (`400`) must become `'400px'`. No compound parts (`Drawer.Root`, `Drawer.Content`): one `<Drawer>`.
-6. **Tailwind classes not applying:** add `unstyled`.
 5. **Custom controls inside panel triggering drag:** Use `data-no-drag` on custom interactive non-button widgets (`button`, `a`, `input`, `textarea`, `select`, `summary`, and `contenteditable` are already excluded).
+6. **Tailwind classes not applying:** add `unstyled`.

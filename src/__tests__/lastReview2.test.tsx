@@ -74,4 +74,99 @@ describe.each([true, false])('v2.7.4, spring: %s', (spring) => {
     flush(6000);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('closing a second drawer does not cancel the first drawer restore timer', () => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-drawer-wrapper', '');
+    document.body.appendChild(wrapper);
+    try {
+      const { rerender } = render(
+        <>
+          <Drawer open={true} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="first">
+            first
+          </Drawer>
+          <Drawer open={false} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="second">
+            second
+          </Drawer>
+        </>
+      );
+      rerender(
+        <>
+          <Drawer open={false} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="first">
+            first
+          </Drawer>
+          <Drawer open={false} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="second">
+            second
+          </Drawer>
+        </>
+      );
+      flush(200);
+      // Repeated release/rerender must keep the existing restore timer intact
+      rerender(
+        <>
+          <Drawer open={false} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="first">
+            first
+          </Drawer>
+          <Drawer open={false} setOpen={() => {}} shouldScaleBackground spring={spring} aria-label="second">
+            second
+          </Drawer>
+        </>
+      );
+      flush(2000);
+      expect(wrapper.style.transform).toBe('');
+      expect(wrapper.style.transition).toBe('');
+    } finally {
+      wrapper.remove();
+    }
+  });
+
+  it('preserves stylesheet body paddingRight when locking scroll', () => {
+    const style = document.createElement('style');
+    style.textContent = 'body { padding-right: 16px; }';
+    document.head.appendChild(style);
+    const origInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const origClientWidth = Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 985 });
+    try {
+      const { unmount } = render(ui(true));
+      expect(document.body.style.paddingRight).toBe('calc(31px)');
+      unmount();
+      expect(document.body.style.paddingRight).toBe('');
+    } finally {
+      style.remove();
+      if (origInnerWidth) Object.defineProperty(window, 'innerWidth', origInnerWidth);
+      if (origClientWidth) Object.defineProperty(document.documentElement, 'clientWidth', origClientWidth);
+    }
+  });
+
+  it('hands off horizontal drag on an RTL scrollable ancestor at its visual edge', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Drawer open={true} onOpenChange={onOpenChange} position="right" snapPoints={[0, 1]} spring={spring}>
+        <div data-testid="rtl-scroll" style={{ direction: 'rtl', overflowX: 'auto', width: 200 }}>
+          wide content
+        </div>
+      </Drawer>
+    );
+    flush(4000);
+    const scroller = screen.getByTestId('rtl-scroll');
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 600 });
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 200 });
+    // In RTL, left edge is scrollLeft = -400 (max negative)
+    Object.defineProperty(scroller, 'scrollLeft', { configurable: true, value: 0 });
+    fireEvent.mouseDown(scroller, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 250, clientY: 100 });
+    fireEvent.mouseUp(window);
+    flush(4000);
+    // Still at right edge (scrollLeft = 0), so pulling right must scroll instead of dismissing
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    Object.defineProperty(scroller, 'scrollLeft', { configurable: true, value: -400 });
+    fireEvent.mouseDown(scroller, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 400, clientY: 100 });
+    fireEvent.mouseUp(window);
+    flush(4000);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

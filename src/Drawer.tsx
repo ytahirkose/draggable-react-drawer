@@ -267,7 +267,11 @@ function acquireBodyScrollLock(): void {
     body.style.overflow = 'hidden';
     if (scrollbarWidth > 0) {
       // Compensate for the removed scrollbar so page content does not shift horizontally
-      const base = lock.savedPaddingRight || '0px';
+      const computedPadding =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(body).paddingRight
+          : '';
+      const base = lock.savedPaddingRight || computedPadding || '0px';
       body.style.paddingRight = `calc(${base} + ${scrollbarWidth}px)`;
     }
   }
@@ -617,10 +621,32 @@ function canDragWithScrollableAncestors(
     return rawDelta < 0 && ancestors.every((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
   }
   if (position === 'right') {
-    return rawDelta > 0 && ancestors.every((el) => el.scrollLeft <= 0);
+    return (
+      rawDelta > 0 &&
+      ancestors.every((el) => {
+        const isRtl =
+          typeof window !== 'undefined' &&
+          typeof window.getComputedStyle === 'function' &&
+          window.getComputedStyle(el).direction === 'rtl';
+        return isRtl
+          ? Math.abs(el.scrollLeft) + el.clientWidth >= el.scrollWidth - 1
+          : el.scrollLeft <= 0;
+      })
+    );
   }
   // position === 'left'
-  return rawDelta < 0 && ancestors.every((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1);
+  return (
+    rawDelta < 0 &&
+    ancestors.every((el) => {
+      const isRtl =
+        typeof window !== 'undefined' &&
+        typeof window.getComputedStyle === 'function' &&
+        window.getComputedStyle(el).direction === 'rtl';
+      return isRtl
+        ? Math.abs(el.scrollLeft) <= 1
+        : el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+    })
+  );
 }
 
 /**
@@ -1645,9 +1671,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             scaledTargetsRef.current,
             reducedMotion || !shouldScaleBackground ? 0 : effectiveDuration
           );
-          if (reducedMotion || !shouldScaleBackground) {
-            scaledTargetsRef.current = [];
-          }
+          scaledTargetsRef.current = [];
         }
         return;
       }
