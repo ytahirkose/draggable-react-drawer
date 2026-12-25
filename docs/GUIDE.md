@@ -1,17 +1,8 @@
-# draggable-react-drawer — Full Guide
+# draggable-react-drawer guide
 
-Complete reference for native zero-dependency dragging, snap points, multi-position sheets/sidebars, imperative `DrawerRef` handles, focus trapping, and SSR.
+All props, the imperative ref, and how dragging, focus and server rendering behave. For a first example see the [README](https://github.com/ytahirkose/draggable-react-drawer#readme).
 
-- **[Live Interactive Demo →](https://ytahirkose.github.io/draggable-react-drawer/)**
-- **[NPM Package →](https://www.npmjs.com/package/draggable-react-drawer)**
-- **[Changelog →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md)**
-- **[Security Policy →](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)**
-
----
-
-## Architecture & Zero Dependencies
-
-Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, velocity-based swipe dismissal, nested scrollable content handoff, optional velocity-preserving spring physics, scroll locking, and ARIA focus management natively — with **zero runtime dependencies** (`react` and `react-dom` >= 18 are peer dependencies).
+[Live demo](https://ytahirkose.github.io/draggable-react-drawer/) · [npm](https://www.npmjs.com/package/draggable-react-drawer) · [Changelog](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md) · [Security policy](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)
 
 ---
 
@@ -30,14 +21,14 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `defaultSnapPoint` | `SnapPointInput` | — | Uncontrolled initial snap point (fraction or `px` / `rem` string); takes precedence over `verticalRatio` |
 | `fastSwipeDismiss` | `'lowest' \| 'any'` | `'lowest'` | What a fast flick does. `'lowest'`: move to the next snap point in the flick direction, dismiss only from the lowest non-zero one. `'any'`: 2.6 behaviour (a fast downward flick dismisses from any snap point). See [Fast flicks](#fast-flicks-fastswipedismiss) |
 | `modal` | `boolean \| 'trap-focus'` | `true` | `true`: full modal dialog (`aria-modal="true"`, focus trap, default `backdrop` & `lockScroll`). `'trap-focus'`: focus capture/restoration and `Tab` trap only (no `aria-modal`, backdrop, or scroll lock unless overridden). `false`: non-modal panel |
-| `shouldScaleBackground` | `boolean` | `false` | Scale, translate, and round corners of `backgroundScaleTarget` (iOS-style, ref-counted inline-style snapshot/restore) |
+| `shouldScaleBackground` | `boolean` | `false` | Shrink the page behind the drawer and round its corners. See [Background scaling](#ios-style-background-scaling-shouldscalebackground) |
 | `backgroundScaleTarget` | `string` | `'[data-drawer-wrapper]'` | CSS selector for the background wrapper scaled when `shouldScaleBackground` is `true` |
 | `animationDuration` | `number` | `300` | Open/close transition duration in `ms` |
 | `draggable` | `boolean` | `true` | Enable drag-to-resize and swipe-to-dismiss |
-| `nestedScroll` | `boolean` | `true` | Hand off nested scrollable lists at boundaries before dragging the drawer |
-| `spring` | `boolean \| SpringConfig` | `false` | Enable velocity-preserving `requestAnimationFrame` spring physics (`{ stiffness, damping, mass }`) |
+| `nestedScroll` | `boolean` | `true` | Scrollable content inside the drawer scrolls first and drags the drawer once it reaches its edge |
+| `spring` | `boolean \| SpringConfig` | `false` | Spring animation instead of a CSS transition (`true` or `{ stiffness, damping, mass }`) |
 | `showHandle` | `boolean` | `true` | Render the built-in drag handle indicator |
-| `dragHandle` | `boolean` | — | Ergonomic alias that overrides `showHandle` when set |
+| `dragHandle` | `boolean` | — | Alias that overrides `showHandle` when set |
 | `dismissThreshold` | `number` | `0.25` | Viewport ratio below which a slow drag release closes the drawer (fast flicks follow `fastSwipeDismiss`; with the default `'lowest'` the drag must also have moved the drawer down by a minimum distance when the lowest non-zero snap point is below twice this value, see [Fast flicks](#fast-flicks-fastswipedismiss)). **Only applies when `0` is in `snapPoints`**; without `0` the drawer cannot be dragged closed |
 | `backdrop` | `boolean` | `modal === true` | Show backdrop overlay (`true` when `modal={true}`, `false` otherwise) |
 | `onBackdropClick` | `() => void` | — | Custom backdrop click handler |
@@ -48,7 +39,7 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 | `unstyled` | `boolean` | `false` | Drop the cosmetic inline styles (panel background, shadow, radius and `outline: none`, backdrop colour, handle bar size/colour) so your classes apply. See [Tailwind & `unstyled`](#tailwind-data--attributes-unstyled--shadcn-registry-block) |
 | `initialFocus` | `RefObject<HTMLElement \| null>` | — | Element focused when a focus-trapping drawer opens. Default: the panel, unless a child already took focus (e.g. `autoFocus`) |
 | `keyboardAware` | `boolean` | `true` | Resize with `window` / `visualViewport` (virtual keyboards) |
-| `lockScroll` | `boolean` | `modal === true` | Lock `document.body.overflow` while mounted (`true` when `modal={true}`, `false` otherwise) |
+| `lockScroll` | `boolean` | `modal === true` | Stop the page behind from scrolling while the drawer is mounted (`true` when `modal={true}`, `false` otherwise) |
 | `zIndex` | `number` | `1000` (+10/depth) | Base z-index for backdrop (`zIndex`) and panel (`zIndex + 1`). Nested drawers auto-increment by `+10` per level when omitted |
 | `container` | `Element \| null` | — (inline) | Optional `createPortal` target. When omitted the drawer renders inline — see [Portals & `position: fixed`](#portals--position-fixed) |
 | `className` | `string` | `''` | Additional CSS class for panel |
@@ -69,7 +60,7 @@ Since v2.0.0, `draggable-react-drawer` implements pointer/mouse/touch dragging, 
 
 ## Imperative Ref API (`DrawerRef`)
 
-Attach a `ref` to programmatically jump to snap points, set pixel sizes, or dismiss the drawer:
+Use a `ref` to move to a snap point, set a size in pixels, or close the drawer:
 
 ```tsx
 import { useRef, useState } from 'react';
@@ -156,7 +147,26 @@ const [snap2, setSnap2] = useState<SnapPointInput>('240px');
 
 ## Fast flicks (`fastSwipeDismiss`)
 
-A release faster than 0.5 px/ms is a flick. With the default `fastSwipeDismiss="lowest"` a flick moves to the next snap point beyond the release position in the flick direction (up or down) and only dismisses when no non-zero snap point lies below — so a quick flick on a fully open `[0, 0.5, 1]` sheet stops at `0.5`. Slow releases settle on the nearest snap point; a slow release dismisses only when it ends at or below `dismissThreshold` (T) and the drag moved the drawer down by at least D (viewport fractions; L = lowest non-zero snap point): D = L/2 when L ≤ 4T/3, D = 2T − L when 4T/3 < L < 2T, no minimum when L ≥ 2T (the 2.6 rule). D changes continuously with L, so there is no jump when a peek crosses `dismissThreshold`. In pixels, a px peek P therefore needs a slow downward drag of P/2 on every viewport at least 3P/(4T) tall (444px for `'148px'` with T = 0.25), and an upward drag never closes it while L < 2T. On shorter viewports the drag needed is max(2T × height − P, P − T × height) while P < 2T × height, and P − T × height above that. `fastSwipeDismiss="any"` restores the 2.6 rules exactly: a release below `dismissThreshold` or a fast downward flick dismisses from any snap point; anything else settles on the nearest point.
+A release faster than 0.5 px/ms is a flick. Anything slower is a slow release.
+
+With the default `fastSwipeDismiss="lowest"`:
+
+- A flick moves to the next snap point in its direction. A quick flick down on a fully open `[0, 0.5, 1]` sheet stops at `0.5`.
+- A flick down closes the drawer only when there is no lower snap point left except `0`.
+- A slow release goes to the nearest snap point.
+- A slow release closes the drawer when it ends at or below `dismissThreshold` and the drag moved the drawer down far enough.
+
+"Far enough" depends on the lowest non-zero snap point. Call it L and the threshold T, both as fractions of the viewport:
+
+| Lowest snap point | Minimum downward drag |
+| --- | --- |
+| L ≤ 4T/3 | L/2 |
+| 4T/3 < L < 2T | 2T − L |
+| L ≥ 2T | none |
+
+So a `'148px'` peek with the default threshold needs a slow drag of 74px on any viewport at least 444px tall, and dragging it up never closes it.
+
+With `fastSwipeDismiss="any"` (the 2.6 behaviour), a release below `dismissThreshold` or any fast flick toward the edge closes the drawer. Everything else goes to the nearest snap point.
 
 ## Dismissal, handle-only dragging & drag callbacks
 
@@ -271,11 +281,11 @@ shadcn/ui's Drawer is built on [Base UI](https://base-ui.com/react/components/dr
 
 ## Stacked & nested drawers
 
-Open drawers are tracked in one page-wide stack ordered by nesting depth and open recency (shared with any other copy of the library loaded on the page, e.g. the ESM and CJS builds, together with the body scroll-lock count and the background-scale registry). `Escape` is handled only by the topmost open drawer (its `keydown` propagation is stopped), so nested drawers close one at a time. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost focus-trapping drawer (`modal={true}` or `modal="trap-focus"`) traps `Tab`.
+`Escape` closes only the topmost open drawer, so stacked drawers close one at a time. The topmost one is the most deeply nested, or the last opened among equals. This also works when two copies of the library are on the page. If the topmost drawer has `closeOnEscape={false}`, `Escape` does nothing. `Escape` events already `preventDefault`-ed by your content are ignored. Only the topmost focus-trapping drawer (`modal={true}` or `modal="trap-focus"`) traps `Tab`.
 
-When a `<Drawer>` is rendered inside another `<Drawer>`'s children, `NestedDrawerContext` coordinates them automatically across 2+ levels:
-- Parent receives `data-nested-open="true"` and applies a subtle reversible depth scale/offset (disabled when `prefers-reduced-motion: reduce`).
-- Parent yields drag handling to the open child and isolates nested backdrop/handle/panel events.
+A `<Drawer>` rendered inside another drawer's children works together with it, at any depth:
+- Parent receives `data-nested-open="true"` and moves back a little (not with `prefers-reduced-motion: reduce`).
+- The parent cannot be dragged while the child is open.
 - Pass `container={mounted ? document.body : null}` to nested drawers so `position: fixed` overlays stay viewport-relative instead of being clipped by the parent's `transform`.
 
 ---
@@ -293,8 +303,8 @@ Add `data-drawer-wrapper=""` to your app root and pass `shouldScaleBackground`:
 ```
 
 - Override the target selector via `backgroundScaleTarget="#app-root"`.
-- Original inline styles (`transform`, `transformOrigin`, `borderRadius`, `transition`, `overflow`) are snapshotted once and restored cleanly via ref-counting across stacked drawers (synchronously on unmount).
-- Malformed CSS selectors are caught safely and `prefers-reduced-motion: reduce` disables background scaling.
+- The element's own inline styles are restored when the last drawer that scales it closes.
+- An invalid selector is ignored. `prefers-reduced-motion: reduce` turns the effect off.
 - Matching elements are looked up when the drawer opens and reused while a drag is in progress (no DOM query per pointer move).
 
 ---
@@ -334,13 +344,13 @@ Use `registry/draggable-drawer.json` (also exported as `draggable-react-drawer/r
 
 ## Touch dragging
 
-Touch gestures are tracked with `touchstart` / `touchmove` / `touchend` / `touchcancel` only; `pointer*` events are ignored for them, so a `pointercancel` fired by the browser does not end a drag. While dragging, the non-passive `touchmove` listener calls `preventDefault()` so the page does not pan. The handle always has `touch-action: none`; with `nestedScroll={false}` the whole panel gets `touch-action: none` as well (override via `style`). With `nestedScroll` enabled the panel keeps native panning so inner lists can scroll.
+Touch gestures are tracked with `touchstart` / `touchmove` / `touchend` / `touchcancel` only; `pointer*` events are ignored for them, so a `pointercancel` fired by the browser does not end a drag. While dragging, the non-passive `touchmove` listener calls `preventDefault()` so the page does not pan. The handle always has `touch-action: none`; with `nestedScroll={false}` the whole panel gets `touch-action: none` as well (override via `style`). With `nestedScroll` enabled the panel keeps native panning so inner lists can scroll. A touch that starts in horizontally scrollable content (a carousel in a bottom sheet) and moves mostly sideways scrolls that content and does not drag the drawer.
 
 ---
 
 ## Multi-Position Drawers (`bottom`, `top`, `left`, `right`)
 
-The drag axis, handle orientation, handle edge placement, and border radius automatically adapt to `position`:
+The drag direction, the handle and the rounded corners follow `position`:
 
 ```tsx
 <Drawer open={navOpen} setOpen={setNavOpen} position="left" verticalRatio={75} snapPoints={[0, 0.5, 0.75, 1]}>
@@ -354,19 +364,24 @@ When `dragHandle={false}` (or `showHandle={false}`) is passed while `draggable={
 
 ## Nested Scrollable Content Handoff (`nestedScroll`)
 
-Enabled by default (`nestedScroll={true}`), `Drawer` walks ancestors from `e.target` up to the drawer container to detect scrollable containers (`overflowY: 'auto' | 'scroll' | 'overlay'` with `scrollHeight > clientHeight`, or `overflowX` with `scrollWidth > clientWidth`):
+With `nestedScroll` (on by default), a drag that starts inside scrollable content scrolls that content first. The drawer moves only when the content cannot scroll further in that direction:
 
-- **`bottom`:** Dragging down (`deltaY > 0`) only initiates drawer drag when scrollable Y ancestors have `scrollTop <= 0`; scrolling inside the list (`scrollTop > 0` or dragging up) scrolls the list cleanly.
-- **`top`:** Dragging up (`deltaY < 0`) requires `scrollTop + clientHeight >= scrollHeight - 1`.
-- **`right`:** Dragging right (`deltaX > 0`) requires `scrollLeft <= 0`.
-- **`left`:** Dragging left (`deltaX < 0`) requires `scrollLeft + clientWidth >= scrollWidth - 1`.
-- **Handles & Headers:** Dragging on `.draggable-react-drawer-handle`, `.drawer-handle`, or non-scrollable header elements always drags the drawer directly.
+- **`bottom`:** Dragging down moves the drawer when the list is at the top. Otherwise the list scrolls.
+- **`top`:** Dragging up moves the drawer when the list is at the end.
+- **`right`:** Dragging right moves the drawer when the content is scrolled fully left.
+- **`left`:** Dragging left moves the drawer when the content is scrolled fully right.
+
+This works the same in right-to-left content. Dragging the handle, an element with the `drawer-handle` class, or content that does not scroll always moves the drawer.
+
+If the content is taller than a half-open sheet, dragging up on it scrolls the content. The sheet itself is expanded with the handle.
+
+With a mouse, the click that browsers send at the end of a drag is swallowed, so a list row under the pointer is not activated. A press that moves less than 5px still clicks.
 
 ---
 
-## Velocity-Preserving Spring Physics (`spring`)
+## Spring animation (`spring`)
 
-Pass `spring={true}` or `spring={{ stiffness: 260, damping: 26, mass: 1 }}` (`SpringConfig`) to animate open, close, `snapTo`, and drag-release transitions using a zero-dependency semi-implicit Euler damped harmonic oscillator on `requestAnimationFrame`:
+Pass `spring={true}` or `spring={{ stiffness: 260, damping: 26, mass: 1 }}` (`SpringConfig`) to animate opening, closing, `snapTo` and drag releases with a spring:
 
 ```tsx
 import { Drawer, type SpringConfig } from 'draggable-react-drawer';
@@ -378,9 +393,9 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 </Drawer>
 ```
 
-- Preserves drag release velocity on snap and swipe-to-dismiss.
-- Cancels cleanly via `cancelAnimationFrame` on unmount or when a new drag gesture starts.
-- Automatically falls back to standard CSS transitions when `prefers-reduced-motion: reduce` is active or `requestAnimationFrame` is unavailable.
+- The animation continues with the speed of the release.
+- Touching the drawer stops the animation so it can be dragged.
+- With `prefers-reduced-motion: reduce` there is no spring and no transition: the size changes at once.
 
 ---
 
@@ -391,18 +406,23 @@ const spring: SpringConfig = { stiffness: 280, damping: 24, mass: 1 };
 - With `unstyled`, the panel no longer has `outline: none`, so add your own focus style (for example `outline-none focus-visible:ring-2`).
 - When `modal`, traps `Tab` / `Shift+Tab` inside tabbable drawer children (negative `tabIndex`, disabled controls, disabled `fieldset` contents, `hidden` / `inert` / `aria-hidden` subtrees and elements that are not rendered — `display: none`, `visibility: hidden` — are skipped).
 - When `modal={false}`, focus is not moved on open; if focus is inside the drawer when it closes, it returns to the element that opened it (focus elsewhere on the page is left alone).
+- A radio group counts as one tab stop, as in the browser.
+- Focus handling also works when the drawer is rendered inside a shadow root.
+- Safari does not focus a button when it is clicked, so there may be no opener to return focus to. Move focus yourself in `onCloseComplete` if you need it there.
+- The handle is hidden from assistive technology and has no keyboard control. If the size matters, add buttons that call `ref.snapTo(index)`.
 - The `Tab` trap is keyboard-only: background content is not made `inert`. `aria-modal="true"` (full modal) tells assistive technology to stay in the dialog.
 - `Escape` is ignored while an IME composition is active, so CJK users can cancel a composition without closing the drawer.
 - In development, logs a one-time `console.warn` when the dialog has neither `aria-label` nor `aria-labelledby`.
 - Honors `prefers-reduced-motion: reduce` by setting transition duration to `0ms` (with or without `unstyled`).
-- Locks `document.body.style.overflow` while mounted (`lockScroll`, defaults to `modal`), adds `padding-right` equal to the removed scrollbar width so the page does not shift, and restores both on close/unmount (ref-counted across drawers).
+- Sets `overflow: hidden` on `<body>` while mounted (`lockScroll`, defaults to `modal`), and on `<html>` when that element has its own `overflow`. Adds `padding-right` equal to the removed scrollbar width so the page does not shift (not needed with `scrollbar-gutter: stable`), and restores everything on close/unmount (ref-counted across drawers).
 
 ---
 
 ## SSR & Next.js App Router
 
-- Bundles include the `"use client";` directive banner for React Server Components.
-- Safe during server rendering (`renderToString` avoids `window` / `document` access during initial render).
+- The bundles start with `"use client";`, so you can import the package from a Server Component. The component that holds the `open` state has to be a Client Component.
+- Rendering on the server does not touch `window` or `document`.
+- A drawer rendered open on the server has inline `style` attributes. A strict `style-src` policy blocks them and hydration does not bring them back, so open the drawer in an effect instead. See [SECURITY.md](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md#content-security-policy).
 - Drawers rendered with `open={true}` on the server hydrate without attribute mismatches: the hydration render uses size `0` like the server markup, then animates to the measured size.
 - Supports mounting into a custom DOM node via `container={document.getElementById('modal-root')}`.
 

@@ -5,7 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.7.8] - 2026-12-25
+
+### Fixed
+- Touch: content that scrolls across the drag direction could not be scrolled. This affected long content in a left or right drawer and carousels in a bottom or top drawer. A swipe along such content now scrolls it instead of dragging the drawer.
+- With a mouse, releasing a drag clicked the row, label or checkbox under the pointer. That click is now swallowed when the pointer moved at least 5px.
+- If the browser lost the `mouseup` (for example Ctrl+click on macOS opening the context menu), the drawer kept following the pointer with no button pressed. The drag now ends.
+- `Tab` could leave a modal drawer whose first or last field is a radio group.
+- Inside a shadow root, `Tab` always jumped back to the first control, and closing did not return focus to the opener.
+- A drawer that starts open with `container={mounted ? document.body : null}` lost focus to the page when the container changed.
+- When one drawer closed while another was mounted already open, focus went to the page behind instead of staying in the new drawer.
+- Pinch-zooming the page shrank the drawer.
+- The page behind a modal drawer still scrolled when `<html>` has its own `overflow` (such as `overflow-y: scroll`). `<html>` is now locked too, and its inline style restored.
+- The page shifted sideways on open with `scrollbar-gutter: stable`.
+
+### Documentation
+- README, guide, `SKILL.md`, `CONTRIBUTING.md` and `RELEASING.md` rewritten in shorter, plainer language. `SECURITY.md` now says that provenance starts with 2.7.7 and describes Content Security Policy behaviour.
 
 ## [2.7.7] - 2026-12-25
 

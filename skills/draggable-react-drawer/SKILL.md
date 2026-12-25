@@ -1,21 +1,19 @@
 ---
 name: draggable-react-drawer
-description: Build accessible, zero-dependency React 18/19 drawers, bottom sheets, sidebars, nested stacked drawers, and iOS-scaled modals using draggable-react-drawer v2.7+.
+description: How to use the draggable-react-drawer package (v2.7+) in React 18/19. Use when a task adds or fixes a bottom sheet, drawer, side panel or nested drawer built with this package, or migrates one from vaul.
 ---
 
 # Using `draggable-react-drawer`
-
-Use this skill when implementing or debugging drawers, bottom sheets, side panels, nested drawers, or focus-trapped overlays with `draggable-react-drawer`.
-
-## Quick Setup
 
 ```bash
 npm install draggable-react-drawer
 ```
 
-Always pair `open` with `setOpen` or `onOpenChange` (controlled state; `onOpenChange` matches vaul/shadcn naming), provide an accessible label (`aria-label` or `aria-labelledby`), and prefer an SSR-safe portal (`container={mounted ? document.body : null}`) when the page uses `transform`/`filter`/`contain` or nested drawers.
+One component, `<Drawer>`, with controlled `open` state. There are no compound parts such as `Drawer.Root` or `Drawer.Content`.
 
-## Recommended Pattern (Next.js App Router / React 19 / Tailwind)
+## Pattern to start from
+
+Works in the Next.js App Router. Leave out `unstyled` and the class names if the project has no Tailwind.
 
 ```tsx
 'use client';
@@ -27,71 +25,76 @@ export function SheetExample() {
   const ref = useRef<DrawerRef>(null);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-
   useEffect(() => setMounted(true), []);
 
   return (
-    <div data-drawer-wrapper="">
-      <button onClick={() => setOpen(true)}>Open Sheet</button>
+    <>
+      <button onClick={() => setOpen(true)}>Open sheet</button>
       <Drawer
         ref={ref}
         open={open}
-        setOpen={setOpen}
+        onOpenChange={setOpen}
         container={mounted ? document.body : null}
-        position="bottom"
-        verticalRatio={60}
         snapPoints={[0, '160px', 0.6, 1]}
-        spring={{ stiffness: 260, damping: 24, mass: 1 }}
-        shouldScaleBackground
+        defaultSnapPoint={0.6}
         unstyled
-        className="bg-white dark:bg-neutral-950 rounded-t-2xl shadow-2xl outline-none data-[expanded=true]:rounded-none data-[nested-open=true]:brightness-95"
+        className="rounded-t-2xl bg-white shadow-2xl outline-none dark:bg-neutral-950"
         backdropClassName="bg-black/50"
-        aria-label="Details Sheet"
+        handleClassName="[&>.draggable-react-drawer-handle-bar]:h-1 [&>.draggable-react-drawer-handle-bar]:w-9 [&>.draggable-react-drawer-handle-bar]:rounded-full [&>.draggable-react-drawer-handle-bar]:bg-neutral-300"
+        aria-label="Details"
       >
         <div className="p-4">
           <button onClick={() => ref.current?.snapTo(3)}>Expand</button>
           <button onClick={() => ref.current?.close()}>Close</button>
         </div>
       </Drawer>
-    </div>
+    </>
   );
 }
 ```
 
-## Choosing the Right Mode
+## Rules
 
-- **Full modal (default):** `modal={true}` — backdrop, scroll lock, `aria-modal="true"`, focus capture & `Tab` trap.
-- **Focus trap only:** `modal="trap-focus"` — captures focus and traps `Tab` without backdrop blocking or body scroll lock.
-- **Non-modal panel:** `modal={false}` — no `aria-modal`, no focus trap, no backdrop/scroll lock unless explicitly enabled; closing it with focus inside returns focus to the opener.
-- **Swipe-to-dismiss vs persistent:** Include `0` in `snapPoints` to allow swipe-to-dismiss; omit `0` for persistent sheets.
-- **Not user-dismissible:** `dismissible={false}` (Escape, backdrop and swipe are ignored; close it from code).
-- **Selectable content (chat, code, docs):** `handleOnly` so only the handle drags.
-- **Analytics / gesture hooks:** `onDragStart()` and `onDragEnd({ size, velocity, snapPoint, snapIndex, dismissed })`.
-- **Initial focus:** `initialFocus={inputRef}` or `autoFocus` on a child.
-- **Controlled snap points:** Pass `activeSnapPoint` and update it inside `onSnapPointChange(fraction, index)`; with `px` / `rem` entries store `snapPoints[index]` (the first argument is always the resolved fraction).
-- **Fixed-size snap points:** `snapPoints={[0, '148px', 0.5, 1]}` (`px` / `rem` strings). Numbers are fractions; `400` does **not** mean pixels.
-- **Fast flicks:** default `fastSwipeDismiss="lowest"` moves one snap point per flick and dismisses only from the lowest; a slow release closes only below `dismissThreshold` (T) after a minimum downward drag that depends on the lowest non-zero snap point L (L/2 up to L = 4T/3, then shrinking to 0 at L = 2T); a `'148px'` peek needs a 74px slow drag on viewports at least 444px tall and never closes on an upward drag. `fastSwipeDismiss="any"` = the 2.6 rules.
-- **Tailwind / design-system styling:** pass `unstyled` and style with classes (inline defaults otherwise beat classes); the handle bar is `.draggable-react-drawer-handle-bar`.
-- **After the animation:** `onOpenChangeComplete(open)` (e.g. scroll a chat to the bottom once open).
+1. Always pass `open` and `onOpenChange` (or its alias `setOpen`). There is no `defaultOpen`.
+2. Always pass `aria-label` or `aria-labelledby`.
+3. Numbers in `snapPoints` are viewport fractions from 0 to 1. Write pixels as `'400px'`, not `400`.
+4. Keep `0` in `snapPoints` if a swipe should close the drawer. Leave it out for a sheet that stays.
+5. `snapTo(index)` and `onSnapPointChange(fraction, index)` use the index in your array, even if the array is not sorted.
+6. With `px` or `rem` snap points in controlled mode, store `snapPoints[index]`. The first callback argument is always a fraction.
+7. Tailwind classes for colour, radius and shadow need `unstyled`. Inline defaults win otherwise.
+8. Pass `container={mounted ? document.body : null}` for nested drawers and inside parents with `transform`, `filter` or `contain`.
 
-## Nested Drawers
+## Which option for which need
 
-Simply render a child `<Drawer>` inside a parent `<Drawer>`'s children:
-- Context coordinates automatically via `NestedDrawerContext` (supports 2+ levels).
-- Parent receives `data-nested-open="true"`, applies reversible depth scale/offset (disabled under `prefers-reduced-motion: reduce`), and yields drag, `Escape`, and `Tab` trap to the topmost open child.
-- Pass `container={mounted ? document.body : null}` to nested drawers so `position: fixed` is viewport-relative rather than clipped by the parent's `transform`.
+| Need | Use |
+| --- | --- |
+| Normal dialog with backdrop | default (`modal={true}`) |
+| Keep focus inside, no backdrop | `modal="trap-focus"` |
+| Panel next to a usable page | `modal={false}` |
+| User must not close it | `dismissible={false}`, then close it from code |
+| Selectable text (chat, code) | `handleOnly` |
+| Own widget that must not start a drag | `data-no-drag` on it. Buttons, links and form fields are already excluded. |
+| Focus a field on open | `initialFocus={ref}` or `autoFocus` on the field |
+| Run code after the animation | `onOpenChangeComplete(open)` |
+| Track drags | `onDragStart()`, `onDragEnd({ size, velocity, snapPoint, snapIndex, dismissed })` |
+| One flick closes from any height | `fastSwipeDismiss="any"`. By default a flick moves one snap point. |
+| Shrink the page behind the drawer | `shouldScaleBackground` and `data-drawer-wrapper=""` on the app root |
 
-## Tailwind `data-*` Selectors
+## Nested drawers
+
+Render a `<Drawer>` inside another drawer's children. The parent moves back, gets `data-nested-open="true"`, and stops reacting to drags, Escape and Tab until the child closes.
+
+## Styling hooks
 
 - Panel: `data-state`, `data-dragging`, `data-expanded`, `data-position`, `data-snap-index`, `data-nested-open`
-- Combine with `unstyled` so these utilities are not overridden by the inline defaults.
-- Backdrop & handle: `data-state`, `data-dragging`, `data-position`
+- Backdrop and handle: `data-state`, `data-dragging`, `data-position`
+- Handle bar: class `draggable-react-drawer-handle-bar`
 
-## Common Pitfalls
+## Coming from vaul
 
-1. **Passing sorted index when `snapPoints` is unsorted:** `snapTo(index)` and `onSnapPointChange` always use the original array order.
-2. **Expecting background scaling without `data-drawer-wrapper`:** Add `data-drawer-wrapper=""` on your app root, or pass `backgroundScaleTarget="#your-root"`.
-3. **Forgetting portal inside transformed layouts:** Use `container={mounted ? document.body : null}` to avoid CSS containing-block clipping.
-4. **Porting vaul / Base UI code:** `direction` / `swipeDirection="down"` → `position="bottom"`, `setActiveSnapPoint` / `snapPoint` → `activeSnapPoint` + `onSnapPointChange`, add `0` to `snapPoints` for swipe-to-dismiss. `'148px'` strings work; Base UI's numeric pixels (`400`) must become `'400px'`. No compound parts (`Drawer.Root`, `Drawer.Content`): one `<Drawer>`.
-5. **Custom controls inside panel triggering drag:** Use `data-no-drag` on custom interactive non-button widgets (`button`, `a`, `input`, `textarea`, `select`, `summary`, and `contenteditable` are already excluded).
-6. **Tailwind classes not applying:** add `unstyled`.
+- `direction` becomes `position`.
+- `setActiveSnapPoint` becomes `onSnapPointChange`.
+- Add `0` to `snapPoints` to keep swipe-to-dismiss.
+- `Drawer.Title` becomes your own heading plus `aria-labelledby`.
+
+The full table is in the [guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md#migrating-from-vaul). All props are listed in [llms.txt](https://github.com/ytahirkose/draggable-react-drawer/blob/main/llms.txt).

@@ -1,8 +1,10 @@
 # draggable-react-drawer
 
-> Standalone, zero-dependency, accessible draggable drawer and bottom sheet component for React 18 & React 19 with multi-edge positioning (`bottom`, `top`, `left`, `right`), snap points (fractions, `px`, `rem`), nested scroll handoff, velocity-preserving spring physics, nested drawer coordination, iOS-style background scaling, `modal="trap-focus"`, an `unstyled` mode for Tailwind, `data-*` state attributes, and SSR / Next.js App Router support.
+> Draggable drawer and bottom sheet for React 18 and 19. One controlled `<Drawer>` component with snap points (fractions, `px`, `rem`), swipe to dismiss, four edges, nested drawers, a focus trap and server rendering. No runtime dependencies.
 
-Package version: `2.7.7`
+Use it for bottom sheets, side panels and drawers that the user can drag. It has no trigger component, no uncontrolled mode and no swipe-to-open area.
+
+Package version: `2.7.8`
 Runtime dependencies: `0` (peer dependencies: `react >= 18`, `react-dom >= 18`)
 Repository: https://github.com/ytahirkose/draggable-react-drawer
 Live demo: https://ytahirkose.github.io/draggable-react-drawer/
@@ -43,20 +45,20 @@ npm install draggable-react-drawer
 - `snapPoints?: readonly SnapPointInput[]` (default: `[0, 0.25, 0.5, 0.75, 1]`) — fractions and/or `'<n>px'` / `'<n>rem'` strings in any order; `px` / `rem` are clamped to the viewport and keep their size when it resizes; indices always match the caller's array
 - `activeSnapPoint?: SnapPointInput | null` — controlled snap point
 - `defaultSnapPoint?: SnapPointInput` — uncontrolled initial snap point (overrides `verticalRatio`)
-- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves to the next snap point in the flick direction and only dismisses from the lowest one; a slow release dismisses only when it ends at or below `dismissThreshold` (T) and the drag moved the drawer down by at least D (viewport fractions; L = lowest non-zero snap point): D = L/2 when L ≤ 4T/3, D = 2T − L when 4T/3 < L < 2T, no minimum when L ≥ 2T (the 2.6 rule); a px peek P therefore needs a slow downward drag of P/2 on every viewport at least 3P/(4T) tall (444px for `'148px'` with T = 0.25), and an upward drag never closes it while L < 2T; `'any'` = the 2.6 rules exactly (below `dismissThreshold` or a fast downward flick dismisses from any snap point)
+- `fastSwipeDismiss?: 'lowest' | 'any'` (default: `'lowest'`) — a fast flick moves one snap point in its direction and dismisses only from the lowest one. A slow release dismisses when it ends at or below `dismissThreshold` and the drag moved the drawer down far enough (for a small peek such as `'148px'`: half its size). `'any'`: a release below `dismissThreshold` or any fast flick toward the edge dismisses. Exact rule: docs/GUIDE.md, "Fast flicks"
 - `modal?: boolean | 'trap-focus'` (default: `true`)
   - `true`: `aria-modal="true"`, focus capture/restoration, `Tab` trap, defaults `backdrop` & `lockScroll` to `true`
   - `'trap-focus'`: focus capture/restoration & `Tab` trap without `aria-modal` or default `backdrop` / `lockScroll`
   - `false`: non-modal panel (the rest of the page stays interactive); focus is not moved on open, and returns to the opener on close only if it was inside the drawer
-- `nestedScroll?: boolean` (default: `true`) — hand off nested scrollable containers at edge boundaries before dragging
-- `spring?: boolean | { stiffness?: number; damping?: number; mass?: number }` (default: `false`) — velocity-preserving `rAF` spring solver
-- `shouldScaleBackground?: boolean` (default: `false`) — ref-counted iOS-style scale/translate/border-radius on the background wrapper
+- `nestedScroll?: boolean` (default: `true`) — scrollable content inside the drawer scrolls first and drags the drawer once it reaches its edge; a sideways swipe in a horizontal scroller scrolls it
+- `spring?: boolean | { stiffness?: number; damping?: number; mass?: number }` (default: `false`) — spring animation that continues with the release speed
+- `shouldScaleBackground?: boolean` (default: `false`) — shrinks and rounds the page behind the drawer
 - `backgroundScaleTarget?: string` (default: `'[data-drawer-wrapper]'`) — CSS selector for the background scaling target
 - `draggable?: boolean` (default: `true`)
 - `dragHandle?: boolean` / `showHandle?: boolean` (default: `true`)
 - `backdrop?: boolean` (defaults to `modal === true`)
 - `lockScroll?: boolean` (defaults to `modal === true`)
-- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses (with `fastSwipeDismiss="lowest"` the drag must also have moved the drawer down by a minimum distance when the lowest non-zero snap point is below twice this value; see `fastSwipeDismiss`); only applies when `0` is in `snapPoints`
+- `dismissThreshold?: number` (default: `0.25`) — a slow release below this fraction dismisses (see `fastSwipeDismiss` for the minimum drag); only applies when `0` is in `snapPoints`
 - `onBackdropClick?: () => void` — replaces the default close-on-backdrop-click
 - `closeOnBackdropClick?: boolean` (default: `true`)
 - `closeOnEscape?: boolean` (default: `true`) — topmost open drawer only; ignored during IME composition
@@ -146,7 +148,7 @@ export function App() {
 <Drawer open={parentOpen} onOpenChange={setParentOpen} container={mounted ? document.body : null} aria-label="Parent">
   <button onClick={() => setChildOpen(true)}>Open Nested</button>
   <Drawer open={childOpen} onOpenChange={setChildOpen} container={mounted ? document.body : null} aria-label="Child">
-    <p>Automatically scales parent, sets data-nested-open="true", yields drag & Escape.</p>
+    <p>The parent moves back and ignores drags and Escape until this closes.</p>
   </Drawer>
 </Drawer>
 ```
@@ -198,10 +200,12 @@ export function App() {
 - `snapToSequentialPoints` → closest equivalent is the default `fastSwipeDismiss="lowest"` (one snap point per flick)
 - Base UI ships no visual styles; pass `unstyled` here for the same starting point
 
-## Critical Caveats
+## Caveats
 
 - Pass `container={mounted ? document.body : null}` when an ancestor uses `transform`/`filter`/`contain` or when nesting transformed drawers.
 - Swipe-to-dismiss requires `0` inside `snapPoints`; omit `0` (or pass `dismissible={false}`) for persistent sheets.
 - Always give the dialog a name (`aria-label` or `aria-labelledby`); development builds warn otherwise.
 - `open` is required; there is no uncontrolled `defaultOpen` mode.
-- Bundles include `"use client";` at byte 0 for Next.js App Router compatibility.
+- The bundles start with `"use client";`, so the package can be imported from a Next.js Server Component. The component that holds the `open` state must be a Client Component.
+- The handle has no keyboard control. Add buttons that call `ref.snapTo(index)` when the size matters.
+- Safari does not focus a button when it is clicked, so there may be no opener to return focus to. Move focus yourself in `onCloseComplete` if you need it.

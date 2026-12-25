@@ -1,83 +1,109 @@
 # draggable-react-drawer
 
-Draggable drawer and bottom sheet component for React 18 and 19 (`draggable-react-drawer` v2.7). Zero runtime dependencies, snap points in fractions/`px`/`rem`, nested drawers, background scaling, spring physics, and SSR support.
+A drawer and bottom sheet component for React 18 and 19. It slides in from any edge, follows the finger or mouse, rests at the snap points you choose, and closes on a swipe. It has no runtime dependencies.
 
 [![npm](https://img.shields.io/npm/v/draggable-react-drawer.svg)](https://www.npmjs.com/package/draggable-react-drawer)
 [![CI](https://github.com/ytahirkose/draggable-react-drawer/actions/workflows/ci.yml/badge.svg)](https://github.com/ytahirkose/draggable-react-drawer/actions/workflows/ci.yml)
-[![Demo](https://img.shields.io/badge/demo-live-0284c7)](https://ytahirkose.github.io/draggable-react-drawer/)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](https://github.com/ytahirkose/draggable-react-drawer/blob/main/LICENSE)
 
-[Demo](https://ytahirkose.github.io/draggable-react-drawer/) · [Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md) · [Changelog](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md) · [llms.txt](https://github.com/ytahirkose/draggable-react-drawer/blob/main/llms.txt)
+[Live demo](https://ytahirkose.github.io/draggable-react-drawer/) · [Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md) · [Changelog](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md)
 
 ## Install
 
 ```bash
 npm install draggable-react-drawer
-# Optional shadcn block:
-npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-react-drawer/main/registry/draggable-drawer.json
 ```
 
-## Quick Start
+These docs describe `draggable-react-drawer` v2.7.
+
+## Example
 
 ```tsx
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Drawer } from 'draggable-react-drawer';
 
 export function App() {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
 
   return (
-    <div data-drawer-wrapper="">
-      <button onClick={() => setOpen(true)}>Open Drawer</button>
-      <Drawer
-        open={open}
-        onOpenChange={setOpen}
-        container={mounted ? document.body : null}
-        snapPoints={[0, '160px', 0.65, 1]}
-        shouldScaleBackground
-        aria-label="Details"
-      >
-        <div style={{ maxHeight: 280, overflowY: 'auto' }}>Content</div>
+    <>
+      <button onClick={() => setOpen(true)}>Show details</button>
+      <Drawer open={open} onOpenChange={setOpen} snapPoints={[0, '160px', 0.65, 1]} defaultSnapPoint={0.65} aria-label="Details">
+        <p>Drag me down to close.</p>
       </Drawer>
-    </div>
+    </>
   );
 }
 ```
 
-## Styling with Tailwind (`unstyled`)
+Numbers in `snapPoints` are fractions of the viewport. Strings are fixed sizes in `px` or `rem`. Keep `0` in the list if a swipe should close the drawer.
 
-Pass `unstyled` to remove inline visual styles while keeping layout, transitions, and drag handling. Style states with `data-state`, `data-dragging`, `data-expanded`, `data-position`, `data-snap-index`, and `data-nested-open`:
+## Portals
+
+The drawer renders where you put it. If a parent has a CSS `transform` or `filter`, or if you nest drawers, render it into the body once the component has mounted:
 
 ```tsx
-<Drawer open={open} onOpenChange={setOpen} unstyled className="rounded-t-2xl bg-white shadow-2xl" backdropClassName="bg-black/50" aria-label="Settings">
+const [mounted, setMounted] = useState(false);
+useEffect(() => setMounted(true), []);
+
+<Drawer open={open} onOpenChange={setOpen} container={mounted ? document.body : null} aria-label="Details">
   {children}
 </Drawer>
 ```
 
-## Core Props
+## Tailwind and shadcn/ui
 
-| Prop | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `open` / `onOpenChange` | `boolean` / `(open: boolean) => void` | — | Controlled state (`setOpen` alias also accepted) |
-| `position` | `'bottom' \| 'top' \| 'left' \| 'right'` | `'bottom'` | Slide edge |
-| `snapPoints` | `readonly SnapPointInput[]` | `[0, 0.25, 0.5, 0.75, 1]` | Fractions, `'160px'`, or `'20rem'` (`0` enables swipe-to-dismiss) |
-| `activeSnapPoint` / `defaultSnapPoint` | `SnapPointInput \| null` | — | Controlled or initial snap point |
-| `modal` | `boolean \| 'trap-focus'` | `true` | Full modal, focus trap only, or non-modal |
-| `shouldScaleBackground` | `boolean` | `false` | Scales `[data-drawer-wrapper]` behind stacked drawers |
-| `spring` | `boolean \| SpringConfig` | `false` | Velocity-preserving spring physics |
-| `dismissible` / `handleOnly` | `boolean` | `true` / `false` | Control dismissal and drag region |
+The drawer has a plain default look, set with inline styles. Pass `unstyled` to remove it and use your own classes:
 
-Nested drawers coordinate automatically via `NestedDrawerContext`. See the [Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md) for all props, `DrawerRef` (`snapTo`, `setHeight`, `close`), and RTL scroll handoff.
+```tsx
+<Drawer
+  open={open}
+  onOpenChange={setOpen}
+  unstyled
+  className="rounded-t-2xl bg-white shadow-2xl"
+  backdropClassName="bg-black/50"
+  handleClassName="[&>.draggable-react-drawer-handle-bar]:h-1 [&>.draggable-react-drawer-handle-bar]:w-9 [&>.draggable-react-drawer-handle-bar]:bg-neutral-300"
+  aria-label="Settings"
+>
+  {children}
+</Drawer>
+```
 
-## When to use
+You can style states through attributes such as `data-state`, `data-dragging` and `data-expanded`. There is also a ready-made shadcn component:
 
-`vaul` is marked unmaintained in its README. Pick Base UI Drawer if you already use `@base-ui/react` and want compound parts, a swipe-to-open area, and a keyboard provider. Pick `draggable-react-drawer` when you want a single zero-dependency `<Drawer>` component with an imperative ref, `px`/`rem` snap points, and optional spring physics. Migration tables live in the [Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md).
+```bash
+npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/draggable-react-drawer/main/registry/draggable-drawer.json
+```
 
-## Docs
+## Main props
 
-- [Full Guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md) · [Changelog](https://github.com/ytahirkose/draggable-react-drawer/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)
-- [AGENTS.md](https://github.com/ytahirkose/draggable-react-drawer/blob/main/AGENTS.md) · [llms.txt](https://github.com/ytahirkose/draggable-react-drawer/blob/main/llms.txt) · [SKILL.md](https://github.com/ytahirkose/draggable-react-drawer/blob/main/skills/draggable-react-drawer/SKILL.md)
+| Prop | Default | What it does |
+| --- | --- | --- |
+| `open`, `onOpenChange` | required, none | Controlled open state. `setOpen` is an alias of `onOpenChange`. |
+| `position` | `'bottom'` | Edge: `'bottom'`, `'top'`, `'left'` or `'right'`. |
+| `snapPoints` | `[0, 0.25, 0.5, 0.75, 1]` | Sizes the drawer can rest at. |
+| `defaultSnapPoint` | none (opens at full size) | Snap point to open at. |
+| `activeSnapPoint`, `onSnapPointChange` | none | Control the snap point yourself. |
+| `modal` | `true` | `'trap-focus'` keeps focus inside without a backdrop. `false` leaves the page usable. |
+| `dismissible` | `true` | With `false`, Escape, the backdrop and swipes do not close it. |
+| `handleOnly` | `false` | Drag only from the handle, so text can be selected. |
+| `spring` | `false` | Spring animation instead of a CSS transition. |
+| `shouldScaleBackground` | `false` | Shrinks the element marked `data-drawer-wrapper` behind the drawer. |
+
+A `ref` gives you `snapTo(index)`, `setHeight(px)` and `close()`. Drawers can be nested, and Escape closes the top one first. The [guide](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md) lists every prop.
+
+## Limits
+
+- `open` is always controlled. There is no `defaultOpen` and no trigger component.
+- There is no swipe-to-open area.
+- The handle cannot be operated with the keyboard. If size matters in your drawer, add buttons that call `ref.snapTo()`.
+- The page behind a modal drawer is not made `inert`. Tab stays inside, and `aria-modal` tells screen readers to do the same.
+
+If you already use `@base-ui/react`, its [Drawer](https://base-ui.com/react/components/drawer) has compound parts and a swipe-to-open area. If you are leaving `vaul`, whose README says it is unmaintained, the guide has a [migration table](https://github.com/ytahirkose/draggable-react-drawer/blob/main/docs/GUIDE.md#migrating-from-vaul).
+
+## More
+
+- [Security policy](https://github.com/ytahirkose/draggable-react-drawer/blob/main/SECURITY.md)
+- For coding agents: [llms.txt](https://github.com/ytahirkose/draggable-react-drawer/blob/main/llms.txt) and [SKILL.md](https://github.com/ytahirkose/draggable-react-drawer/blob/main/skills/draggable-react-drawer/SKILL.md)
 
 MIT © [Yaşar Tahir Köse](https://github.com/ytahirkose)

@@ -23,6 +23,11 @@ export interface SharedDrawerState {
     savedOverflow: string | null;
     savedPaddingRight: string | null;
   };
+  /**
+   * Lock on `<html>` itself, needed when it has its own `overflow`. Optional and counted
+   * separately because copies up to 2.7.7 neither create nor release it.
+   */
+  rootScrollLock?: { count: number; savedOverflowY: string | null };
   /** Currently open drawers in open order */
   openDrawers: SharedOpenDrawerEntry[];
   /** Elements scaled by `shouldScaleBackground`, keyed by element */

@@ -34,6 +34,8 @@ const DEFAULT_SPRING: Required<SpringConfig> = {
 const MAX_SPRING_VELOCITY = 4000;
 /** Release speed (px/ms) above which a drag counts as a flick */
 const FLICK_VELOCITY_PX_PER_MS = 0.5;
+/** Mouse drags at least this long (px) swallow the click the browser fires on release */
+const CLICK_SUPPRESS_DISTANCE = 5;
 /** Tolerance when comparing a release ratio with a snap point */
 const SNAP_EPSILON = 0.001;
 
@@ -62,6 +64,12 @@ interface DragGestureState {
   source: GestureSource;
   activeMoveChannel: MoveChannel | null;
   startCoord: number;
+  /** Start position on the other axis */
+  startCrossCoord: number;
+  /** Largest distance (px) from the start along the drag axis */
+  maxTravel: number;
+  /** The mouse press reported the primary button, so a move without it means a lost `mouseup` */
+  tracksButton: boolean;
   startSize: number;
   latestSize: number;
   startTime: number;
@@ -77,6 +85,8 @@ interface DragGestureState {
   missedSnap: boolean;
   missedResize: boolean;
   scrollableAncestors: HTMLElement[];
+  /** The touch started in content that scrolls on the other axis (e.g. a carousel) */
+  crossScrollable: boolean;
   /** `Touch.identifier` of the finger that started a touch gesture (`null`: not known) */
   touchId: number | null;
 }
@@ -258,14 +268,16 @@ function acquireBodyScrollLock(): void {
   }
   // Shared by every copy of the library, so two copies never save each other's `hidden`
   const lock = getSharedState().scrollLock;
+  // Measure before hiding overflow: the classic scrollbar disappears once overflow is hidden
+  const scrollbarWidth = getScrollbarWidth();
+  const rootWidth = document.documentElement.getBoundingClientRect().width;
+  acquireRootScrollLock();
   if (lock.count === 0) {
     const body = document.body;
-    // Measure before hiding overflow: the classic scrollbar disappears once overflow is hidden
-    const scrollbarWidth = getScrollbarWidth();
     lock.savedOverflow = body.style.overflow;
     lock.savedPaddingRight = body.style.paddingRight;
     body.style.overflow = 'hidden';
-    if (scrollbarWidth > 0) {
+    if (scrollbarWidth > 0 && !keepsScrollbarGutter(rootWidth)) {
       // Compensate for the removed scrollbar so page content does not shift horizontally
       const computedPadding =
         typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
@@ -278,11 +290,50 @@ function acquireBodyScrollLock(): void {
   lock.count += 1;
 }
 
+/** `scrollbar-gutter: stable` keeps the scrollbar's space after locking, so nothing shifts. */
+function keepsScrollbarGutter(widthBeforeLock: number): boolean {
+  const root = document.documentElement;
+  const gutter = window.getComputedStyle?.(root).getPropertyValue('scrollbar-gutter') ?? '';
+  // WebKit drops the gutter when `::-webkit-scrollbar` is styled, so check the width as well
+  return gutter.startsWith('stable') && root.getBoundingClientRect().width === widthBeforeLock;
+}
+
+/**
+ * `body { overflow: hidden }` only stops the page from scrolling while `<html>` has no overflow of
+ * its own. With `html { overflow-y: scroll }` (or `auto`) the root element has to be locked too.
+ */
+function acquireRootScrollLock(): void {
+  const shared = getSharedState();
+  const lock = (shared.rootScrollLock ??= { count: 0, savedOverflowY: null });
+  if (lock.count === 0 && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const root = document.documentElement;
+    const overflowY = window.getComputedStyle(root).overflowY;
+    if (overflowY === 'scroll' || overflowY === 'auto') {
+      lock.savedOverflowY = root.style.overflowY;
+      root.style.overflowY = 'hidden';
+    }
+  }
+  lock.count += 1;
+}
+
+function releaseRootScrollLock(): void {
+  const lock = getSharedState().rootScrollLock;
+  if (!lock || lock.count <= 0) {
+    return;
+  }
+  lock.count -= 1;
+  if (lock.count === 0 && lock.savedOverflowY !== null) {
+    document.documentElement.style.overflowY = lock.savedOverflowY;
+    lock.savedOverflowY = null;
+  }
+}
+
 function releaseBodyScrollLock(): void {
   const lock = getSharedState().scrollLock;
   if (typeof document === 'undefined' || !document.body || lock.count <= 0) {
     return;
   }
+  releaseRootScrollLock();
   lock.count -= 1;
   if (lock.count === 0) {
     document.body.style.overflow = lock.savedOverflow ?? '';
@@ -321,7 +372,12 @@ function getViewportSize(position: DrawerPosition): number {
   if (position === 'left' || position === 'right') {
     return window.innerWidth || DEFAULT_SSR_VIEWPORT;
   }
-  return window.visualViewport?.height || window.innerHeight || DEFAULT_SSR_VIEWPORT;
+  const visual = window.visualViewport;
+  if (visual?.height) {
+    // `height` shrinks when the user pinch-zooms; `scale` undoes that so only the keyboard counts
+    return visual.height * (visual.scale || 1);
+  }
+  return window.innerHeight || DEFAULT_SSR_VIEWPORT;
 }
 
 function clampRatio(verticalRatio: number): number {
@@ -503,12 +559,94 @@ function isRendered(el: HTMLElement, container: HTMLElement): boolean {
   return true;
 }
 
+function isSameRadioGroup(a: Element, b: Element): boolean {
+  const x = a as HTMLInputElement;
+  const y = b as HTMLInputElement;
+  return (
+    x.tagName === 'INPUT' &&
+    y.tagName === 'INPUT' &&
+    x.type === 'radio' &&
+    y.type === 'radio' &&
+    x.name !== '' &&
+    x.name === y.name &&
+    x.form === y.form
+  );
+}
+
+/** A radio group is one tab stop: with a checked radio, only that one can be reached by `Tab`. */
+function isTabStop(el: HTMLElement, all: HTMLElement[]): boolean {
+  if (!isSameRadioGroup(el, el) || (el as HTMLInputElement).checked) {
+    return true;
+  }
+  return !all.some((other) => (other as HTMLInputElement).checked && isSameRadioGroup(el, other));
+}
+
+/** Focused element as seen from the tree (document or shadow root) that contains `node`. */
+function getActiveElementFor(node: Node): HTMLElement | null {
+  const root = node.getRootNode() as Document | ShadowRoot;
+  return ((root.activeElement !== undefined ? root : document).activeElement ??
+    null) as HTMLElement | null;
+}
+
+/** Focused element, looking into open shadow roots (`document.activeElement` stops at the host). */
+function getDeepActiveElement(): HTMLElement | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active as HTMLElement | null;
+}
+
+/** `container.contains(node)` that also follows `node` out of shadow roots. */
+function containsDeep(container: Node, node: Node | null): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (container.contains(current)) {
+      return true;
+    }
+    current = (current.getRootNode() as Partial<ShadowRoot>).host ?? null;
+  }
+  return false;
+}
+
+/**
+ * Where each focus-trapping panel returns focus. When a drawer is opened from a button inside
+ * another drawer that closes at the same time, that button is gone later; the second drawer
+ * then returns focus to the first one's opener.
+ */
+const returnTargets = new WeakMap<Element, HTMLElement | null>();
+
+function returnFocus(target: HTMLElement | null, fallback: HTMLElement | null): void {
+  const usable = target?.isConnected && !target.closest?.('.draggable-react-drawer[data-state="closed"]');
+  const next = usable ? target : fallback ?? target;
+  if (next?.isConnected) {
+    next.focus?.();
+  }
+}
+
+/** Swallows the click that follows a mouse drag (it would hit the row or label under the pointer). */
+function suppressNextClick(): void {
+  const stop = () => {
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('mousedown', stop, true);
+  };
+  const onClick = (event: MouseEvent) => {
+    stop();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('mousedown', stop, true);
+  // Browsers dispatch that click right after `mouseup`; anything later is a new click
+  setTimeout(stop, 0);
+}
+
 /** First and last rendered tabbable descendants (scanning only from the two ends). */
 function getTabBoundaries(container: HTMLElement): { first: HTMLElement; last: HTMLElement } | null {
   const focusable = getFocusableElements(container);
   let first: HTMLElement | null = null;
   for (let i = 0; i < focusable.length; i++) {
-    if (isRendered(focusable[i], container)) {
+    if (isTabStop(focusable[i], focusable) && isRendered(focusable[i], container)) {
       first = focusable[i];
       break;
     }
@@ -517,7 +655,7 @@ function getTabBoundaries(container: HTMLElement): { first: HTMLElement; last: H
     return null;
   }
   for (let i = focusable.length - 1; i >= 0; i--) {
-    if (isRendered(focusable[i], container)) {
+    if (isTabStop(focusable[i], focusable) && isRendered(focusable[i], container)) {
       return { first, last: focusable[i] };
     }
   }
@@ -790,6 +928,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const panelRef = useRef<HTMLDivElement | null>(null);
     const handleRef = useRef<HTMLDivElement | null>(null);
     const previousActiveElementRef = useRef<HTMLElement | null>(null);
+    /** Used when `previousActiveElementRef` no longer exists; see `returnTargets` */
+    const fallbackReturnRef = useRef<HTMLElement | null>(null);
     const wasFocusedOnOpenRef = useRef(false);
     /** Panel node that received focus management on open (survives StrictMode ref detaching) */
     const focusedPanelRef = useRef<HTMLDivElement | null>(null);
@@ -843,7 +983,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
     const openerCapturedRef = useRef(false);
     if (open && !openerCapturedRef.current && typeof document !== 'undefined') {
       openerCapturedRef.current = true;
-      openerElementRef.current = document.activeElement as HTMLElement | null;
+      openerElementRef.current = getDeepActiveElement();
     } else if (!open && openerCapturedRef.current) {
       openerCapturedRef.current = false;
     }
@@ -943,6 +1083,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       source: 'mouse',
       activeMoveChannel: null,
       startCoord: 0,
+      startCrossCoord: 0,
+      maxTravel: 0,
+      tracksButton: false,
       startSize: 0,
       latestSize: 0,
       startTime: 0,
@@ -955,6 +1098,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       missedSnap: false,
       missedResize: false,
       scrollableAncestors: [],
+      crossScrollable: false,
       touchId: null
     });
 
@@ -1729,54 +1873,76 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
       if (open && shouldRender && shouldTrapFocus) {
+        const panel = panelRef.current;
+        const active = getDeepActiveElement();
+        const activeInside = Boolean(panel && containsDeep(panel, active));
+        const focusPanel = () => {
+          const requested = initialFocusRef.current?.current ?? null;
+          if (requested && panel && containsDeep(panel, requested)) {
+            requested.focus();
+          } else if (!activeInside) {
+            panel?.focus();
+          }
+        };
         if (!wasFocusedOnOpenRef.current) {
           wasFocusedOnOpenRef.current = true;
-          const panel = panelRef.current;
           focusedPanelRef.current = panel;
-          const active = document.activeElement as HTMLElement | null;
           const opener = openerElementRef.current;
           // If a child (e.g. `autoFocus`) already took focus, restore to the original opener
-          previousActiveElementRef.current =
-            panel && active && panel.contains(active) && opener && !panel.contains(opener)
+          const previous = !activeInside
+            ? active
+            : panel && opener && !containsDeep(panel, opener)
               ? opener
-              : panel && active && panel.contains(active)
-                ? null
-                : active;
-          const requested = initialFocusRef.current?.current ?? null;
-          if (requested && panel && panel.contains(requested)) {
-            requested.focus();
-          } else if (!(panel && active && panel.contains(active))) {
-            panel?.focus();
+              : null;
+          previousActiveElementRef.current = previous;
+          const openerPanel = previous?.closest?.('.draggable-react-drawer');
+          fallbackReturnRef.current = (openerPanel && returnTargets.get(openerPanel)) || null;
+          if (panel) {
+            returnTargets.set(panel, previous);
+          }
+          focusPanel();
+        } else if (panel && focusedPanelRef.current !== panel) {
+          // `container` changed while open (e.g. `mounted ? document.body : null` with a drawer
+          // that starts open): React built a new panel and focus was lost with the old one.
+          focusedPanelRef.current = panel;
+          returnTargets.set(panel, previousActiveElementRef.current);
+          if (!active || active === document.body) {
+            focusPanel();
           }
         }
       } else if (!open && wasFocusedOnOpenRef.current) {
         wasFocusedOnOpenRef.current = false;
         const toRestore = previousActiveElementRef.current;
         previousActiveElementRef.current = null;
-        if (toRestore && toRestore.isConnected) {
-          toRestore.focus?.();
+        // A drawer mounted already open in the same commit has taken focus: leave it there
+        const panel = panelRef.current;
+        const active = getDeepActiveElement();
+        const otherPanel = active?.closest?.('.draggable-react-drawer[data-state="open"]');
+        if (otherPanel && otherPanel !== panel && !hasNestedOpenRef.current && !otherPanel.contains(toRestore)) {
+          return;
         }
+        returnFocus(toRestore, fallbackReturnRef.current);
       } else if (!open) {
         // Non-trapping drawer closed while focus is inside it: the panel becomes `aria-hidden`
         // during the exit animation and is then removed, which would drop focus to <body>.
         // Return focus to the opener; focus elsewhere on the page is left alone.
         const panel = panelRef.current;
-        const active = document.activeElement;
+        const active = getDeepActiveElement();
         const opener = openerElementRef.current;
         if (
           panel &&
           active &&
-          panel.contains(active) &&
+          containsDeep(panel, active) &&
           opener &&
           opener !== document.body &&
           opener.isConnected &&
-          !panel.contains(opener)
+          !containsDeep(panel, opener)
         ) {
           // The page may have scrolled while the non-modal drawer was open: do not jump back
           opener.focus?.({ preventScroll: true });
         }
       }
-    }, [open, shouldRender, shouldTrapFocus]);
+    }, [open, shouldRender, shouldTrapFocus, container]);
 
     // Restore focus if the drawer is unmounted (or its effects are torn down, e.g. React
     // `<Activity mode="hidden">`) while still open. StrictMode's simulated unmount/remount runs
@@ -1793,9 +1959,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         wasFocusedOnOpenRef.current = false;
         const toRestore = previousActiveElementRef.current;
         previousActiveElementRef.current = null;
-        if (toRestore && toRestore.isConnected) {
-          toRestore.focus?.();
-        }
+        returnFocus(toRestore, fallbackReturnRef.current);
       };
       return () => {
         restoreEffectAliveRef.current = false;
@@ -1811,9 +1975,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         later(() => {
           // Skip when app code already moved focus elsewhere in the same commit (e.g. the
           // newly shown route focused an input); main restored synchronously, before that.
-          const active = typeof document !== 'undefined' ? document.activeElement : null;
+          const active = typeof document !== 'undefined' ? getDeepActiveElement() : null;
           const focusMovedElsewhere =
-            active !== null && active !== document.body && !focusedPanel.contains(active);
+            active !== null && active !== document.body && !containsDeep(focusedPanel, active);
           if (!restoreEffectAliveRef.current && !focusMovedElsewhere) {
             restore();
           }
@@ -1860,14 +2024,14 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             return;
           }
           const { first, last } = boundaries;
-          const active = document.activeElement;
+          const active = getActiveElementFor(panel);
           const outsidePanel = !active || !panel.contains(active);
           if (event.shiftKey) {
-            if (active === first || active === panel || outsidePanel) {
+            if (outsidePanel || active === first || active === panel || isSameRadioGroup(active, first)) {
               event.preventDefault();
               last.focus();
             }
-          } else if (active === last || outsidePanel) {
+          } else if (outsidePanel || active === last || isSameRadioGroup(active, last)) {
             event.preventDefault();
             first.focus();
           }
@@ -1998,6 +2162,10 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
       }
 
       const ratio = viewport > 0 ? finalSize / viewport : 0;
+      if (state.tracksButton && state.maxTravel >= CLICK_SUPPRESS_DISTANCE) {
+        suppressNextClick();
+      }
+
       const releaseVelocityPxPerSec = Math.max(
         -MAX_SPRING_VELOCITY,
         Math.min(MAX_SPRING_VELOCITY, releaseVelocityPxPerMs * 1000)
@@ -2151,7 +2319,8 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         target: EventTarget | null,
         fromHandle: boolean,
         source: GestureSource,
-        touchId: number | null = null
+        touchId: number | null = null,
+        primaryPressed = false
       ) => {
         if (!draggable || hasNestedOpenRef.current) return;
         const interruptedAnimation = springRafRef.current !== null;
@@ -2172,7 +2341,14 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             ? getScrollableAncestors(target, panelRef.current, isHorizontal ? 'x' : 'y')
             : [];
 
-        const immediateDrag = fromHandle || !nestedScroll || ancestors.length === 0;
+        const crossScrollable =
+          source === 'touch' &&
+          !fromHandle &&
+          nestedScroll &&
+          getScrollableAncestors(target, panelRef.current, isHorizontal ? 'y' : 'x').length > 0;
+
+        const immediateDrag =
+          fromHandle || !nestedScroll || (ancestors.length === 0 && !crossScrollable);
 
         dragStateRef.current = {
           phase: immediateDrag ? 'dragging' : 'pending',
@@ -2181,6 +2357,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           // pointermove before touchmove, and only touchmove can preventDefault scrolling.
           activeMoveChannel: source === 'touch' ? 'touch' : null,
           startCoord: coord,
+          startCrossCoord: isHorizontal ? clientY : clientX,
+          maxTravel: 0,
+          tracksButton: primaryPressed,
           startSize: initialSize,
           latestSize: initialSize,
           startTime: now,
@@ -2193,6 +2372,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           missedSnap: false,
           missedResize: retargeting,
           scrollableAncestors: ancestors,
+          crossScrollable,
           touchId: source === 'touch' ? touchId : null
         };
 
@@ -2236,6 +2416,12 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         const rawDelta = coord - state.startCoord;
 
         if (state.phase === 'pending') {
+          const crossDelta = (isHorizontal ? clientY : clientX) - state.startCrossCoord;
+          if (state.crossScrollable && Math.abs(crossDelta) > Math.abs(rawDelta)) {
+            // The finger moves along the carousel, not the drawer: leave it to the browser
+            state.phase = 'blocked';
+            return;
+          }
           if (rawDelta === 0) {
             return;
           }
@@ -2274,6 +2460,7 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
           onDragStartRef.current?.();
         }
         state.latestSize = nextSize;
+        state.maxTravel = Math.max(state.maxTravel, Math.abs(rawDelta));
 
         updateSize(nextSize);
       },
@@ -2291,9 +2478,18 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         return;
       }
 
-      const onPointerMove = (e: PointerEvent) =>
-        moveDragRef.current(e.clientX, e.clientY, 'pointer');
-      const onMouseMove = (e: MouseEvent) => moveDragRef.current(e.clientX, e.clientY, 'mouse');
+      // The `mouseup` can get lost (context menu, `alert()`, native drag): a move that no longer
+      // has the primary button pressed ends the gesture instead of resizing the drawer.
+      const followMouse = (e: MouseEvent, channel: MoveChannel) => {
+        const state = dragStateRef.current;
+        if (state.source === 'mouse' && state.tracksButton && (e.buttons & 1) === 0) {
+          finishDragRef.current();
+          return;
+        }
+        moveDragRef.current(e.clientX, e.clientY, channel);
+      };
+      const onPointerMove = (e: PointerEvent) => followMouse(e, 'pointer');
+      const onMouseMove = (e: MouseEvent) => followMouse(e, 'mouse');
       // Follow the finger that started the gesture: another finger landing on or lifting off the
       // screen must not make the sheet jump to that finger's position.
       const onTouchMove = (e: TouchEvent) => {
@@ -2452,7 +2648,9 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
         className={`draggable-react-drawer-handle ${handleClassName}`.trim()}
         onMouseDown={(e) => {
           if (isNested) e.stopPropagation();
-          if (e.button === 0) beginGesture(e.clientX, e.clientY, e.target, true, 'mouse');
+          if (e.button === 0) {
+            beginGesture(e.clientX, e.clientY, e.target, true, 'mouse', null, (e.buttons & 1) === 1);
+          }
         }}
         onTouchStart={(e) => {
           if (isNested) e.stopPropagation();
@@ -2556,7 +2754,15 @@ const Drawer = forwardRef<DrawerRef, DrawerProps>(
             if (!customHandle && (handleOnly || isInteractiveTarget(e.target, panelRef.current))) {
               return;
             }
-            beginGesture(e.clientX, e.clientY, e.target, customHandle, 'mouse');
+            beginGesture(
+              e.clientX,
+              e.clientY,
+              e.target,
+              customHandle,
+              'mouse',
+              null,
+              (e.buttons & 1) === 1
+            );
           }}
           onTouchStart={(e) => {
             if (isNested) e.stopPropagation();

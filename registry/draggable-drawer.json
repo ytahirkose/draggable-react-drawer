@@ -3,7 +3,7 @@
   "name": "draggable-drawer",
   "type": "registry:ui",
   "title": "Draggable Drawer",
-  "description": "Zero-dependency, accessible draggable drawer and bottom sheet powered by draggable-react-drawer, styled entirely with Tailwind classes (`unstyled`) and data-* state attributes, with nested drawers, spring physics, and iOS-style background scaling.",
+  "description": "Draggable drawer and bottom sheet built on draggable-react-drawer and styled with Tailwind classes. Adds a portal, a title and a description.",
   "dependencies": [
     "draggable-react-drawer@^2.7.0"
   ],

@@ -1,34 +1,36 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
 | Version | Supported |
 | --- | --- |
 | `2.7.x` | Yes |
-| `< 2.7.0` | No (upgrade to the latest `2.7.x`) |
+| `< 2.7.0` | No. Upgrade to the latest `2.7.x`. |
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Please report suspected security vulnerabilities privately via GitHub private vulnerability reporting ([Security → Report a vulnerability](https://github.com/ytahirkose/draggable-react-drawer/security/advisories/new)) rather than opening a public issue.
+Please report privately through GitHub: [Security → Report a vulnerability](https://github.com/ytahirkose/draggable-react-drawer/security/advisories/new). Do not open a public issue.
 
-Include:
-- Affected version (`draggable-react-drawer@x.y.z`)
-- Minimal reproduction (CodeSandbox, test snippet, or browser steps)
-- Expected vs. actual impact
+Include the version, a small reproduction, and what an attacker could do with it.
 
-We aim to acknowledge reports within 72 hours and ship verified fixes promptly.
+This project has one maintainer. Expect a first answer within a week. Confirmed problems are fixed in a new release and described in a GitHub advisory. How long a fix takes depends on the problem.
 
-## Security Model
+## What the library does and does not do
 
-- **Zero runtime dependencies:** Only `react` and `react-dom` (`>=18`) are peer dependencies — minimal supply-chain surface.
-- **No dynamic code or HTML injection:** The library never uses `eval`, `new Function`, `innerHTML`, `dangerouslySetInnerHTML`, network requests, cookies, or `localStorage`.
-- **Selector safety:** `backgroundScaleTarget` is passed to `document.querySelectorAll` inside a `try/catch` block and filtered strictly to `HTMLElement` instances so malformed selectors cannot crash the application.
-- **DOM & global state hygiene:** Body scroll locking, background wrapper inline styles, event listeners, timers, and `requestAnimationFrame` loops are ref-counted and restored cleanly on close and unmount. The lock count, open-drawer stack and background-scale registry are shared by every copy of the library on the page (ESM + CJS, or two installed versions from 2.7.1 on), so copies cannot restore each other's styles.
-- **Input validation:** Numeric props (`animationDuration`, `dismissThreshold`, `zIndex`, `snapPoints`, `verticalRatio`, `setHeight`) guard against `NaN` / `Infinity` and clamp to safe ranges.
-- **Browser-safe declarations:** Published bundles and `.d.ts` / `.d.cts` files contain zero Node-only APIs or types.
+- It has no runtime dependencies. `react` and `react-dom` are peer dependencies.
+- It makes no network requests and stores nothing (no cookies, no `localStorage`). There is no telemetry and no install script.
+- It does not use `eval`, `new Function`, `innerHTML` or `dangerouslySetInnerHTML`, so it works under Trusted Types.
+- Your `children` are rendered by React. If you put unsafe HTML into them yourself, the drawer does not sanitize it.
+- `backgroundScaleTarget` is passed to `document.querySelectorAll`. An invalid selector is ignored. Do not build it from user input: a valid selector picks the element that gets scaled.
+- While open it changes inline styles on `<body>`, on `<html>` when that element has its own overflow, and on the scaled background element. It restores them on close and unmount.
+- Copies of the library on one page share a small state object on `globalThis` (scroll-lock count, open drawers). Any script on the page can read or change it. It holds no user data.
 
-## Releases and supply chain
+### Content Security Policy
 
-- Releases published via `.github/workflows/release.yml` come from the protected `npm-publish` environment with npm trusted publishing (OIDC) and provenance. 2.7.1 and earlier were published manually and carry no provenance attestation. Check `npm view draggable-react-drawer --json` / the npm page for the provenance attestation linking each version to its commit and workflow run.
-- For those releases, the published tarball is the one built and tested by the credential-free `verify` job; `npm publish` runs with `--ignore-scripts`.
-- GitHub Actions are pinned by commit SHA; Dependabot (with a release-age cooldown) proposes updates for npm dev dependencies and actions.
+In the browser, styles are set through the DOM, which a strict `style-src` allows. Server-rendered markup is different. A drawer that is rendered open on the server carries `style` attributes. A strict policy blocks them, and React does not set them again when it hydrates, so the drawer stays unstyled. With such a policy, start with `open={false}` and open the drawer in an effect. Closed drawers render nothing on the server.
+
+## Releases
+
+- Since 2.7.7, versions are published by `.github/workflows/release.yml` with npm trusted publishing (OIDC). They carry a provenance attestation that links them to a commit and a workflow run. You can check it on the npm page or with `npm audit signatures`. Older versions have no attestation.
+- A job without credentials builds and tests the tarball. The publish job uploads that same file with `--ignore-scripts`.
+- GitHub Actions are pinned by commit SHA.

@@ -1,15 +1,14 @@
 name: Release
 
-# Manual only, dry run by default.
+# Runs on a pushed `v*.*.*` tag (publishes) or by hand (dry run by default).
 # - `verify` (no credentials, no OIDC) runs the full gate, checks that the commit is on
 #   origin/main, decides the dist-tag, packs the tarball once and uploads it. If the version
 #   is already on npm it says so and the run ends successfully without publishing.
-# - `publish` runs in the `npm-publish` environment (configure required reviewers and allowed
-#   branches/tags for it in the repository settings, see CONTRIBUTING.md → Releasing). It is the
+# - `publish` runs in the `npm` environment (configure required reviewers and allowed
+#   branches/tags for it in the repository settings, see RELEASING.md). It is the
 #   only job with `id-token: write`. It checks out nothing, installs and builds nothing: it
 #   downloads the tested tarball and runs `npm publish <tgz> --ignore-scripts`, authenticated by
-#   npm trusted publishing (OIDC, npm >= 11.5.1) with provenance. An `NPM_TOKEN` environment
-#   secret is used only as a fallback when no trusted publisher is configured.
+#   npm trusted publishing (OIDC, npm >= 11.5.1) with provenance. No npm token is stored.
 # - A real publish is refused unless the run is on `main` or on a `v*` tag matching the version,
 #   and the commit is contained in origin/main.
 # - dist-tag: `latest` only for a stable version greater than the current npm `latest`;
@@ -84,6 +83,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
+
+      - name: Audit dependencies and verify registry signatures
+        run: |
+          npm audit --audit-level=high
+          npm audit signatures
 
       - name: Type-check, lint, test, build, smoke-test
         run: npm run type-check && npm run lint && npm test && npm run build && npm run test:dist
@@ -200,6 +204,4 @@ jobs:
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
         env:
           NPM_DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
-          # Fallback only: unused when a trusted publisher is configured on npmjs.com
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish "$PKG_TGZ" --ignore-scripts --provenance --access public --tag "$NPM_DIST_TAG"

@@ -130,8 +130,8 @@ jobs:
       - name: Are the types wrong
         run: npx --yes @arethetypeswrong/cli@0.18.6 --pack . --exclude-entrypoints ./llms.txt ./registry/draggable-drawer.json
 
-      - name: Audit runtime dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
 
       - name: Verify registry signatures and provenance of installed packages
         run: npm audit signatures
