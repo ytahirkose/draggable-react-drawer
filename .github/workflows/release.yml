@@ -188,7 +188,7 @@ jobs:
             if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) {
               console.error("::error::npm " + process.argv[1] + " is too old for trusted publishing (>= 11.5.1)"); process.exit(1);
             }' "$(npm --version)"
-          echo "PKG_TGZ=$1" >> "$GITHUB_ENV"
+          echo "PKG_TGZ=./$1" >> "$GITHUB_ENV"
 
       - name: Publish (dry run)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
