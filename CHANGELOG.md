@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.7] - 2026-12-25
+
+### Release Integrity
+- Enable tag-triggered npm OIDC Trusted Publishing (`release.yml`, `environment: npm`) with SLSA provenance attestation.
+
 ## [2.7.6] - 2026-12-25
 
 ### Documentation
