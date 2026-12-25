@@ -16,6 +16,8 @@ name: Release
 #   otherwise (prerelease, backport) the `dist_tag` input is required.
 # Actions are pinned by commit SHA (tag in the trailing comment).
 on:
+  push:
+    tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
       dry_run:
@@ -150,7 +152,7 @@ jobs:
     if: needs.verify.outputs.skip == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: npm-publish
+    environment: npm
     permissions:
       contents: read
       id-token: write # npm trusted publishing (OIDC) and provenance
@@ -189,13 +191,13 @@ jobs:
           echo "PKG_TGZ=$1" >> "$GITHUB_ENV"
 
       - name: Publish (dry run)
-        if: ${{ inputs.dry_run }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         env:
           NPM_DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: npm publish "$PKG_TGZ" --dry-run --ignore-scripts --provenance --access public --tag "$NPM_DIST_TAG"
 
       - name: Publish
-        if: ${{ !inputs.dry_run }}
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
         env:
           NPM_DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
           # Fallback only: unused when a trusted publisher is configured on npmjs.com
